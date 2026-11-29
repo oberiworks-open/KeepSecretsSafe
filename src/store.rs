@@ -1,0 +1,276 @@
+//! The store: a directory of `.age` files, anywhere. Which file a name
+//! means, and writing files safely.
+
+use std::ffi::OsString;
+use std::fs;
+use std::io::Write;
+use std::path::{Component, Path, PathBuf};
+
+const EXT: &str = "age";
+
+pub struct Store {
+    pub root: PathBuf,
+}
+
+/// Whether `path` names an encrypted file (ends `.age`).
+pub fn is_age_name(path: &Path) -> bool {
+    path.extension().is_some_and(|e| e == EXT)
+}
+
+/// `path` with `.age` added, unless it has it.
+fn with_ext(path: &Path) -> PathBuf {
+    if is_age_name(path) {
+        return path.to_path_buf();
+    }
+    let mut name: OsString = path.as_os_str().to_owned();
+    name.push(".");
+    name.push(EXT);
+    PathBuf::from(name)
+}
+
+/// The store directory: `--store` / `KSS_STORE` (passed in), else
+/// `$XDG_DATA_HOME/keepsecretssafe`, else `~/.local/share/keepsecretssafe`.
+pub fn default_root(given: Option<&Path>) -> Result<PathBuf, String> {
+    if let Some(dir) = given {
+        return Ok(dir.to_path_buf());
+    }
+    if let Some(data) = std::env::var_os("XDG_DATA_HOME").filter(|d| !d.is_empty()) {
+        return Ok(PathBuf::from(data).join("keepsecretssafe"));
+    }
+    let home = std::env::var_os("HOME").ok_or("HOME is not set; pass --store")?;
+    Ok(PathBuf::from(home).join(".local/share/keepsecretssafe"))
+}
+
+impl Store {
+    /// The store at `root`, which must exist.
+    pub fn open(root: &Path) -> Result<Store, String> {
+        if !root.is_dir() {
+            return Err(format!(
+                "no store at {} (create one with `kss init`, or pass --store / set KSS_STORE)",
+                root.display()
+            ));
+        }
+        let root = root
+            .canonicalize()
+            .map_err(|e| format!("{}: {e}", root.display()))?;
+        Ok(Store { root })
+    }
+
+    /// `path` relative to the store, without `.age`, for messages and `ls`.
+    pub fn name(&self, path: &Path) -> String {
+        let rel = path.strip_prefix(&self.root).unwrap_or(path);
+        let text = rel.to_string_lossy();
+        text.strip_suffix(".age").unwrap_or(&*text).to_string()
+    }
+
+    /// Every `.age` file in the store, sorted.
+    pub fn encrypted(&self) -> Result<Vec<PathBuf>, String> {
+        let mut files = Vec::new();
+        walk(&self.root, &mut files)?;
+        files.retain(|p| is_age_name(p));
+        files.sort();
+        Ok(files)
+    }
+
+    /// Every other file in the store that isn't the store's own bookkeeping
+    /// (recipients, .gitignore, .gitkeep, interrupted writes): plain text
+    /// that shouldn't be there. Sorted.
+    pub fn plaintext(&self) -> Result<Vec<PathBuf>, String> {
+        let mut files = Vec::new();
+        walk(&self.root, &mut files)?;
+        files.retain(|p| {
+            let name = p
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            !is_age_name(p)
+                && ![".gitkeep", ".gitignore", crate::crypto::RECIPIENTS].contains(&name.as_str())
+                && !name.starts_with(".kss-write-")
+                && !name.starts_with(".pre-commit")
+        });
+        files.sort();
+        Ok(files)
+    }
+
+    /// The existing encrypted file `name` means: a path (as given, or from
+    /// the store, with or without `.age`), else a file name that matches
+    /// exactly one file. `None` if nothing matches.
+    pub fn resolve(&self, name: &Path) -> Result<Option<PathBuf>, String> {
+        let candidates = [self.root.join(name), name.to_path_buf()];
+        let direct = candidates
+            .iter()
+            .flat_map(|c| [with_ext(c), c.clone()])
+            .find(|c| c.is_file() && is_age_name(c));
+        let file = match direct {
+            Some(file) => file,
+            None => {
+                let Some(wanted) = name.file_name() else {
+                    return Ok(None);
+                };
+                let wanted_age = with_ext(Path::new(wanted));
+                let matches: Vec<PathBuf> = self
+                    .encrypted()?
+                    .into_iter()
+                    .filter(|p| p.file_name().is_some_and(|n| n == wanted_age.as_os_str()))
+                    .collect();
+                match matches.len() {
+                    0 => return Ok(None),
+                    1 => matches.into_iter().next().expect("one"),
+                    _ => {
+                        let list: Vec<String> = matches.iter().map(|m| self.name(m)).collect();
+                        return Err(format!(
+                            "{} matches {}; give the path",
+                            name.display(),
+                            list.join(", ")
+                        ));
+                    }
+                }
+            }
+        };
+        let file = file
+            .canonicalize()
+            .map_err(|e| format!("{}: {e}", file.display()))?;
+        if !file.starts_with(&self.root) {
+            return Err(format!(
+                "{}: not in the store {}",
+                file.display(),
+                self.root.display()
+            ));
+        }
+        Ok(Some(file))
+    }
+
+    /// `resolve`, with nothing found an error.
+    pub fn existing(&self, name: &Path) -> Result<PathBuf, String> {
+        self.resolve(name)?
+            .ok_or_else(|| format!("{}: not in the store", name.display()))
+    }
+
+    /// Where a new encrypted file called `name` goes: in the store, ending
+    /// `.age`. Relative names are taken from the store root.
+    pub fn target(&self, name: &Path) -> Result<PathBuf, String> {
+        if name.components().any(|c| matches!(c, Component::ParentDir)) {
+            return Err(format!("{}: '..' is not allowed", name.display()));
+        }
+        let path = if name.is_absolute() {
+            name.to_path_buf()
+        } else {
+            self.root.join(name)
+        };
+        if !path.starts_with(&self.root) || path == self.root {
+            return Err(format!(
+                "{}: not in the store {}",
+                name.display(),
+                self.root.display()
+            ));
+        }
+        Ok(with_ext(&path))
+    }
+}
+
+fn walk(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
+    let entries = fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    for entry in entries {
+        let entry = entry.map_err(|e| format!("{}: {e}", dir.display()))?;
+        if entry.file_name() == ".git" {
+            continue;
+        }
+        let kind = entry
+            .file_type()
+            .map_err(|e| format!("{}: {e}", entry.path().display()))?;
+        if kind.is_dir() {
+            walk(&entry.path(), out)?;
+        } else if kind.is_file() {
+            out.push(entry.path());
+        }
+    }
+    Ok(())
+}
+
+pub fn read(path: &Path) -> Result<Vec<u8>, String> {
+    fs::read(path).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// Writes `bytes` to `path` through a temporary file in the same directory,
+/// so `path` is either the old file or the new one, never half of either.
+/// Keeps an existing file's mode; new files get `mode`. Makes missing
+/// parent directories.
+pub fn write_atomic(path: &Path, bytes: &[u8], mode: u32) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt;
+    let fail = |e: std::io::Error| format!("{}: {e}", path.display());
+    let dir = path
+        .parent()
+        .ok_or_else(|| format!("{}: no directory", path.display()))?;
+    fs::create_dir_all(dir).map_err(fail)?;
+    let mode = fs::metadata(path)
+        .map(|m| m.permissions().mode() & 0o777)
+        .unwrap_or(mode);
+    let mut tmp = tempfile::Builder::new()
+        .prefix(".kss-write-")
+        .tempfile_in(dir)
+        .map_err(fail)?;
+    tmp.write_all(bytes).map_err(fail)?;
+    tmp.as_file().sync_all().map_err(fail)?;
+    fs::set_permissions(tmp.path(), fs::Permissions::from_mode(mode)).map_err(fail)?;
+    tmp.persist(path).map_err(|e| fail(e.error))?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn store() -> (tempfile::TempDir, Store) {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join("aws")).unwrap();
+        fs::create_dir_all(dir.path().join(".git")).unwrap();
+        fs::write(dir.path().join(".git/config"), b"x").unwrap();
+        fs::write(dir.path().join("aws/root.txt.age"), b"x").unwrap();
+        fs::write(dir.path().join("notes.md.age"), b"x").unwrap();
+        fs::write(dir.path().join(".gitignore"), b"*").unwrap();
+        fs::write(dir.path().join(".kss-recipients"), b"age1").unwrap();
+        fs::write(dir.path().join("left-behind.txt"), b"plain").unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        (dir, store)
+    }
+
+    #[test]
+    fn names_resolve_by_path_or_file_name() {
+        let (_dir, store) = store();
+        let want = store.root.join("aws/root.txt.age");
+        for name in ["aws/root.txt.age", "aws/root.txt", "root.txt", "root.txt.age"] {
+            assert_eq!(
+                store.resolve(Path::new(name)).unwrap(),
+                Some(want.clone()),
+                "{name}"
+            );
+        }
+        assert_eq!(store.resolve(Path::new("missing")).unwrap(), None);
+        assert_eq!(store.name(&want), "aws/root.txt");
+    }
+
+    #[test]
+    fn targets_stay_in_the_store_and_end_in_age() {
+        let (_dir, store) = store();
+        assert_eq!(
+            store.target(Path::new("new/key.txt")).unwrap(),
+            store.root.join("new/key.txt.age")
+        );
+        assert_eq!(
+            store.target(Path::new("x.age")).unwrap(),
+            store.root.join("x.age")
+        );
+        assert!(store.target(Path::new("../escape")).is_err());
+        assert!(store.target(Path::new("/etc/passwd")).is_err());
+    }
+
+    #[test]
+    fn listing_splits_encrypted_from_plain_and_skips_git() {
+        let (_dir, store) = store();
+        assert_eq!(store.encrypted().unwrap().len(), 2);
+        assert_eq!(
+            store.plaintext().unwrap(),
+            vec![store.root.join("left-behind.txt")]
+        );
+    }
+}

@@ -1,0 +1,13 @@
+repos:
+  - repo: local
+    hooks:
+      - id: block-main-push
+        name: Block pushes to main
+        entry: scripts/block-main-push.sh
+        language: system
+        pass_filenames: false
+        stages: [pre-push]
+#  - repo: https://github.com/lite-actions/simple-commit-validator
+ #   rev: v0.1.0  # use the ref you want
+ #   hooks:
+ #     - id: simple-commit

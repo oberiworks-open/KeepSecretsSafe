@@ -1,0 +1,25 @@
+[package]
+name = "keepsecretssafe"
+authors = ["github.com/mrdoodles"]
+version = "0.1.0"
+repository = "https://github.com/fantastic-tools/KeepSecretsSafe"
+license = "BSD-3-Clause"
+edition = "2021"
+description = "kss: files kept age-encrypted in a local store, optionally backed by git"
+
+[[bin]]
+name = "kss"
+path = "src/main.rs"
+
+[dependencies]
+age = { version = "0.12", features = ["ssh", "armor", "cli-common", "plugin"] }
+clap = { version = "4.5.4", features = ["cargo", "derive", "env"] }
+ctrlc = "3"
+libc = "0.2"
+tempfile = "3"
+zeroize = "1"
+
+# scrypt (passphrase-protected keys) is unbearably slow unoptimised; keep
+# debug builds and `cargo test` quick.
+[profile.dev.package.scrypt]
+opt-level = 3

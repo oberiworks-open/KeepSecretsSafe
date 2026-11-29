@@ -1,0 +1,471 @@
+//! `kss unlock`: an agent, like ssh-agent, that holds the unlocked key
+//! until a fixed time, then locks (forgets the key and exits).
+//!
+//! The lock time counts from unlock, not from last use: using the store
+//! never extends it. Default 15 minutes; `--timeout`, then `KSS_LOCK_AFTER`,
+//! then `lock_after = "…"` in `~/.config/keepsecretssafe/config.toml`.
+//!
+//! The agent never hands out the key. A client sends an age file and gets
+//! the plaintext back, over a socket in `$XDG_RUNTIME_DIR/kss/` (directory
+//! 0700, socket 0600). The agent makes itself non-dumpable (no ptrace, no
+//! core dumps) and locks its memory, the key included, out of swap.
+
+use crate::crypto::{
+    decrypt_with, identity_path, is_age_identity, read_identity_text, Plain,
+};
+use age::Identity;
+use std::io::{Read, Write};
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode, Stdio};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use zeroize::Zeroizing;
+
+pub const DEFAULT_LOCK_AFTER: Duration = Duration::from_secs(15 * 60);
+
+const OK: u8 = 0;
+const ERR: u8 = 1;
+const DECRYPT: u8 = b'D';
+const STATUS: u8 = b'S';
+const LOCK: u8 = b'L';
+/// The largest message either side accepts.
+const MAX_FRAME: usize = 256 << 20;
+
+// ---- durations and settings ---------------------------------------------
+
+/// `90s`, `15m`, `1h`, or a bare number of minutes.
+pub fn parse_duration(text: &str) -> Result<Duration, String> {
+    let bad = || format!("'{text}': not a duration (like 90s, 15m or 1h)");
+    let text = text.trim();
+    let split = text.find(|c: char| !c.is_ascii_digit()).unwrap_or(text.len());
+    let (number, unit) = text.split_at(split);
+    let n: u64 = number.parse().map_err(|_| bad())?;
+    let seconds = match unit.trim() {
+        "s" | "sec" => n,
+        "" | "m" | "min" => n * 60,
+        "h" => n * 3600,
+        _ => return Err(bad()),
+    };
+    if seconds == 0 {
+        return Err(format!("'{text}': must be more than zero"));
+    }
+    Ok(Duration::from_secs(seconds))
+}
+
+/// The `lock_after` value in a config file's text, if set.
+fn lock_after_in(config: &str) -> Option<String> {
+    config.lines().find_map(|line| {
+        let line = line.trim();
+        if line.starts_with('#') {
+            return None;
+        }
+        let (key, value) = line.split_once('=')?;
+        (key.trim() == "lock_after").then(|| value.trim().trim_matches('"').to_string())
+    })
+}
+
+/// How long to stay unlocked: `flag`, else `KSS_LOCK_AFTER`, else the
+/// config file, else 15 minutes.
+pub fn lock_after(flag: Option<&str>) -> Result<Duration, String> {
+    if let Some(flag) = flag {
+        return parse_duration(flag).map_err(|e| format!("--timeout {e}"));
+    }
+    if let Some(env) = std::env::var("KSS_LOCK_AFTER").ok().filter(|v| !v.is_empty()) {
+        return parse_duration(&env).map_err(|e| format!("KSS_LOCK_AFTER {e}"));
+    }
+    if let Some(file) = crate::crypto::config_dir().map(|d| d.join("keepsecretssafe/config.toml")) {
+        if let Ok(text) = std::fs::read_to_string(&file) {
+            if let Some(value) = lock_after_in(&text) {
+                return parse_duration(&value)
+                    .map_err(|e| format!("{}: lock_after {e}", file.display()));
+            }
+        }
+    }
+    Ok(DEFAULT_LOCK_AFTER)
+}
+
+/// `12m 03s`.
+pub fn human(d: Duration) -> String {
+    let s = d.as_secs();
+    match (s / 3600, (s % 3600) / 60, s % 60) {
+        (0, 0, s) => format!("{s}s"),
+        (0, m, s) => format!("{m}m {s:02}s"),
+        (h, m, _) => format!("{h}h {m:02}m"),
+    }
+}
+
+fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+// ---- the socket and its messages ------------------------------------------
+
+fn socket_path() -> Result<PathBuf, String> {
+    let runtime = std::env::var_os("XDG_RUNTIME_DIR")
+        .filter(|d| !d.is_empty())
+        .ok_or("XDG_RUNTIME_DIR is not set, so there is no private place for the agent's socket")?;
+    Ok(PathBuf::from(runtime).join("kss").join("agent.sock"))
+}
+
+/// A Unix socket path must fit in `sun_path` (108 bytes on Linux, 104 on
+/// macOS); a longer one makes `bind` fail without saying why.
+fn check_socket_path(socket: &Path) -> Result<(), String> {
+    const MAX: usize = if cfg!(target_os = "linux") { 107 } else { 103 };
+    let len = socket.as_os_str().len();
+    if len > MAX {
+        return Err(format!(
+            "the agent socket path is {len} bytes, over the {MAX} a Unix socket allows: {} (point XDG_RUNTIME_DIR somewhere shorter)",
+            socket.display()
+        ));
+    }
+    Ok(())
+}
+
+fn write_frame(w: &mut impl Write, tag: u8, payload: &[u8]) -> std::io::Result<()> {
+    let len = u32::try_from(payload.len())
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidData, "message too large"))?;
+    w.write_all(&[tag])?;
+    w.write_all(&len.to_be_bytes())?;
+    w.write_all(payload)?;
+    w.flush()
+}
+
+fn read_frame(r: &mut impl Read) -> std::io::Result<(u8, Zeroizing<Vec<u8>>)> {
+    let mut head = [0u8; 5];
+    r.read_exact(&mut head)?;
+    let len = u32::from_be_bytes([head[1], head[2], head[3], head[4]]) as usize;
+    if len > MAX_FRAME {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "message too large",
+        ));
+    }
+    let mut body = Zeroizing::new(vec![0u8; len]);
+    r.read_exact(&mut body)?;
+    Ok((head[0], body))
+}
+
+// ---- the client side ------------------------------------------------------
+
+fn request(op: u8, payload: &[u8]) -> Result<Zeroizing<Vec<u8>>, String> {
+    let mut stream =
+        UnixStream::connect(socket_path()?).map_err(|_| "the store is locked".to_string())?;
+    write_frame(&mut stream, op, payload).map_err(|e| format!("agent: {e}"))?;
+    let (tag, body) = read_frame(&mut stream).map_err(|e| format!("agent: {e}"))?;
+    if tag == OK {
+        Ok(body)
+    } else {
+        Err(format!("agent: {}", String::from_utf8_lossy(&body)))
+    }
+}
+
+/// Whether an agent is answering.
+pub fn is_running() -> bool {
+    remaining().is_some()
+}
+
+/// How long until the agent locks, if one is running.
+pub fn remaining() -> Option<Duration> {
+    let body = request(STATUS, b"").ok()?;
+    let bytes: [u8; 8] = body.as_slice().try_into().ok()?;
+    Some(Duration::from_secs(u64::from_be_bytes(bytes)))
+}
+
+/// Decrypts an age file through the agent.
+pub fn decrypt(ciphertext: &[u8]) -> Result<Plain, String> {
+    request(DECRYPT, ciphertext)
+}
+
+/// `kss lock`.
+pub fn lock() -> Result<Vec<String>, String> {
+    if !is_running() {
+        return Ok(vec!["already locked".to_string()]);
+    }
+    request(LOCK, b"")?;
+    Ok(vec!["locked".to_string()])
+}
+
+/// `kss status`.
+pub fn status() -> Result<Vec<String>, String> {
+    Ok(vec![match remaining() {
+        Some(left) => format!("unlocked; locks in {}", human(left)),
+        None => "locked".to_string(),
+    }])
+}
+
+/// `kss unlock`: ask for the passphrase here, then hand the unlocked key
+/// to a background agent over a pipe (never a file).
+pub fn unlock(timeout: Option<&str>) -> Result<Vec<String>, String> {
+    use std::os::unix::process::CommandExt;
+    let after = lock_after(timeout)?;
+    if let Some(left) = remaining() {
+        return Err(format!(
+            "already unlocked (locks in {}); `kss lock` first to start again",
+            human(left)
+        ));
+    }
+    check_socket_path(&socket_path()?)?;
+    let path = identity_path()?;
+    let text = read_identity_text(&path)?;
+    if !is_age_identity(&text) {
+        return Err(format!(
+            "{} is not a kss/age key; the agent only holds those (make one with `kss keygen --passphrase`)",
+            path.display()
+        ));
+    }
+    parse_identities(&text)?;
+
+    let lock_at = now() + after.as_secs();
+    let exe = std::env::current_exe().map_err(|e| format!("cannot find kss itself: {e}"))?;
+    let mut command = Command::new(exe);
+    command
+        .args(["__agent", "--lock-at", &lock_at.to_string()])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        // Only read if the agent fails to start; it writes nothing once serving.
+        .stderr(Stdio::piped());
+    // Its own session: closing this terminal doesn't take the agent with it.
+    unsafe {
+        command.pre_exec(|| {
+            libc::setsid();
+            Ok(())
+        });
+    }
+    let mut child = command
+        .spawn()
+        .map_err(|e| format!("cannot start the agent: {e}"))?;
+    {
+        let mut stdin = child.stdin.take().ok_or("no pipe to the agent")?;
+        stdin
+            .write_all(text.as_bytes())
+            .map_err(|e| format!("cannot hand the key to the agent: {e}"))?;
+    } // closes the pipe
+    drop(text);
+
+    for _ in 0..50 {
+        if is_running() {
+            return Ok(vec![format!("unlocked; locks in {}", human(after))]);
+        }
+        if let Ok(Some(status)) = child.try_wait() {
+            let mut why = String::new();
+            if let Some(mut err) = child.stderr.take() {
+                let _ = err.read_to_string(&mut why);
+            }
+            let why = why.trim();
+            return Err(if why.is_empty() {
+                format!("the agent stopped ({status})")
+            } else {
+                format!("the agent stopped ({status}): {why}")
+            });
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    Err("the agent did not start".to_string())
+}
+
+// ---- the agent itself -----------------------------------------------------
+
+fn parse_identities(text: &str) -> Result<Vec<age::x25519::Identity>, String> {
+    let keys: Vec<age::x25519::Identity> = text
+        .lines()
+        .map(str::trim)
+        .filter(|l| l.starts_with("AGE-SECRET-KEY-"))
+        .map(|l| l.parse().map_err(|e| format!("identity: {e}")))
+        .collect::<Result<_, String>>()?;
+    if keys.is_empty() {
+        return Err("no AGE-SECRET-KEY in the identity".to_string());
+    }
+    Ok(keys)
+}
+
+type Keys = Arc<Mutex<Option<Vec<age::x25519::Identity>>>>;
+
+/// Forgets the key (age zeroizes it on drop), removes the socket, exits.
+fn shut(keys: &Keys, socket: &Path) -> ! {
+    match keys.lock() {
+        Ok(mut k) => *k = None,
+        Err(poisoned) => *poisoned.into_inner() = None,
+    }
+    let _ = std::fs::remove_file(socket);
+    std::process::exit(0)
+}
+
+/// One request. Returns whether to lock afterwards.
+fn handle(stream: &mut UnixStream, keys: &Keys, lock_at: u64) -> bool {
+    let Ok((op, body)) = read_frame(stream) else {
+        return false;
+    };
+    if now() >= lock_at {
+        let _ = write_frame(stream, ERR, b"the store is locked");
+        return true;
+    }
+    match op {
+        DECRYPT => {
+            let guard = keys.lock().unwrap_or_else(|p| p.into_inner());
+            let reply = match guard.as_ref() {
+                None => Err("the store is locked".to_string()),
+                Some(ids) => decrypt_with(ids.iter().map(|i| i as &dyn Identity), &body),
+            };
+            drop(guard);
+            let _ = match reply {
+                Ok(plain) => write_frame(stream, OK, &plain),
+                Err(e) => write_frame(stream, ERR, e.as_bytes()),
+            };
+            false
+        }
+        STATUS => {
+            let left = lock_at.saturating_sub(now());
+            let _ = write_frame(stream, OK, &left.to_be_bytes());
+            false
+        }
+        LOCK => {
+            let _ = write_frame(stream, OK, b"");
+            true
+        }
+        _ => {
+            let _ = write_frame(stream, ERR, b"unknown request");
+            false
+        }
+    }
+}
+
+/// `kss __agent --lock-at T`, started by `kss unlock`: reads the key from
+/// stdin and serves until `T` (seconds since the epoch) or `kss lock`.
+/// The agent's stderr goes back to `kss unlock`, which shows it if startup fails.
+fn fail(why: &str) -> ExitCode {
+    let _ = writeln!(std::io::stderr(), "{why}");
+    ExitCode::FAILURE
+}
+
+pub fn serve(lock_at: u64) -> ExitCode {
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+    // SAFETY: plain libc calls on this process, no pointers involved.
+    unsafe {
+        // No ptrace by other processes, no core dumps.
+        let zero: libc::c_ulong = 0;
+        libc::prctl(libc::PR_SET_DUMPABLE, zero, zero, zero, zero);
+        libc::signal(libc::SIGHUP, libc::SIG_IGN);
+    }
+    let mut text = Zeroizing::new(String::new());
+    if std::io::stdin().read_to_string(&mut text).is_err() {
+        return fail("cannot read the key from stdin");
+    }
+    let ids = match parse_identities(&text) {
+        Ok(ids) => ids,
+        Err(e) => return fail(&e),
+    };
+    drop(text);
+    // Keep what is in memory now (the key) out of swap. Best effort: a low
+    // RLIMIT_MEMLOCK refuses it, and the agent still works.
+    // SAFETY: no pointers; affects only this process's pages.
+    unsafe {
+        libc::mlockall(libc::MCL_CURRENT);
+    }
+    let keys: Keys = Arc::new(Mutex::new(Some(ids)));
+
+    let socket = match socket_path() {
+        Ok(s) => s,
+        Err(e) => return fail(&e),
+    };
+    if let Err(e) = check_socket_path(&socket) {
+        return fail(&e);
+    }
+    let Some(dir) = socket.parent() else {
+        return fail("the socket path has no directory");
+    };
+    if let Err(e) = std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir) {
+        return fail(&format!("cannot create {}: {e}", dir.display()));
+    }
+    // A socket left by an agent that was killed: nothing answers it.
+    if socket.exists() && UnixStream::connect(&socket).is_err() {
+        let _ = std::fs::remove_file(&socket);
+    }
+    let listener = match UnixListener::bind(&socket) {
+        Ok(l) => l,
+        Err(e) => return fail(&format!("cannot listen on {}: {e}", socket.display())),
+    };
+    let _ = std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600));
+
+    // Lock on time, by the wall clock, so time asleep (suspend) counts.
+    {
+        let keys = keys.clone();
+        let socket = socket.clone();
+        std::thread::spawn(move || {
+            while now() < lock_at {
+                std::thread::sleep(Duration::from_secs(1));
+            }
+            shut(&keys, &socket);
+        });
+    }
+
+    for stream in listener.incoming() {
+        let Ok(mut stream) = stream else { continue };
+        let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
+        if handle(&mut stream, &keys, lock_at) {
+            shut(&keys, &socket);
+        }
+    }
+    ExitCode::SUCCESS
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn durations() {
+        assert_eq!(parse_duration("90s").unwrap(), Duration::from_secs(90));
+        assert_eq!(parse_duration("15m").unwrap(), Duration::from_secs(900));
+        assert_eq!(parse_duration("15").unwrap(), Duration::from_secs(900));
+        assert_eq!(parse_duration("1h").unwrap(), Duration::from_secs(3600));
+        assert!(parse_duration("0m").is_err());
+        assert!(parse_duration("soon").is_err());
+        assert!(parse_duration("5d").is_err());
+    }
+
+    #[test]
+    fn config_file_value() {
+        let text = "# kss\n# lock_after = \"1h\"\nlock_after = \"30m\"\n";
+        assert_eq!(lock_after_in(text).as_deref(), Some("30m"));
+        assert_eq!(lock_after_in("other = 1\n"), None);
+    }
+
+    #[test]
+    fn long_socket_paths_are_refused_with_a_reason() {
+        assert!(check_socket_path(Path::new("/run/user/1000/kss/agent.sock")).is_ok());
+        let long = format!("/tmp/{}/kss/agent.sock", "x".repeat(120));
+        let err = check_socket_path(Path::new(&long)).unwrap_err();
+        assert!(err.contains("XDG_RUNTIME_DIR"), "{err}");
+    }
+
+    #[test]
+    fn human_durations() {
+        assert_eq!(human(Duration::from_secs(45)), "45s");
+        assert_eq!(human(Duration::from_secs(723)), "12m 03s");
+        assert_eq!(human(Duration::from_secs(3900)), "1h 05m");
+    }
+
+    #[test]
+    fn frames_round_trip_and_refuse_huge_ones() {
+        let mut wire = Vec::new();
+        write_frame(&mut wire, DECRYPT, b"age bytes").unwrap();
+        let (tag, body) = read_frame(&mut wire.as_slice()).unwrap();
+        assert_eq!(tag, DECRYPT);
+        assert_eq!(&body[..], b"age bytes");
+
+        let mut huge = vec![DECRYPT];
+        huge.extend_from_slice(&u32::MAX.to_be_bytes());
+        assert!(read_frame(&mut huge.as_slice()).is_err());
+    }
+
+    #[test]
+    fn identities_parse_from_keygen_text() {
+        let (text, _) = crate::crypto::generate();
+        assert_eq!(parse_identities(&text).unwrap().len(), 1);
+        assert!(parse_identities("# nothing here\n").is_err());
+    }
+}
