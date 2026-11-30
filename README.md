@@ -131,11 +131,19 @@ kss edit notes/servers.md         # edit in $VISUAL/$EDITOR (creates the file if
 kss add ~/Downloads/codes.txt backup-codes/github --remove   # encrypt a file, delete the original
 echo -n "$TOKEN" | kss add - tokens/github                   # encrypt stdin
 kss rm tokens/old                 # delete a file
+kss mv "gnome-secrets/Personal/GitHub (work)" logins/github   # rename or move a file
+kss mv gnome-secrets/Personal personal                        # or a whole folder
 kss passwd                        # change the passphrase
 ```
 
 Names are paths inside the store, and the `.age` extension is optional. A
 bare file name works when it matches only one file.
+
+`kss mv` (also `kss rename`) needs no passphrase, since it only renames the
+encrypted files. It never overwrites: if the new name is already taken it
+stops and changes nothing, so use `kss rm` first if you really mean to
+replace something. A folder moves with everything in it, and folders left
+empty are tidied away. In a git-backed store each rename is one commit.
 
 `kss edit` decrypts to a file with mode 0600 under `$XDG_RUNTIME_DIR`,
 which is RAM-backed. It removes that file however the editor exits,

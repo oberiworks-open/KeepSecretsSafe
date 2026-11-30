@@ -149,6 +149,12 @@ impl Store {
     /// Where a new encrypted file called `name` goes: in the store, ending
     /// `.age`. Relative names are taken from the store root.
     pub fn target(&self, name: &Path) -> Result<PathBuf, String> {
+        Ok(with_ext(&self.inside(name)?))
+    }
+
+    /// `name` as a path inside the store, which must not be the store itself
+    /// or its bookkeeping. Relative names are taken from the store root.
+    fn inside(&self, name: &Path) -> Result<PathBuf, String> {
         if name.components().any(|c| matches!(c, Component::ParentDir)) {
             return Err(format!("{}: '..' is not allowed", name.display()));
         }
@@ -164,8 +170,86 @@ impl Store {
                 self.root.display()
             ));
         }
-        Ok(with_ext(&path))
+        let top = path
+            .strip_prefix(&self.root)
+            .ok()
+            .and_then(|rel| rel.components().next());
+        if top.is_some_and(|c| c.as_os_str() == crate::crypto::META_DIR || c.as_os_str() == ".git")
+        {
+            return Err(format!(
+                "{}: that is the store's own bookkeeping",
+                name.display()
+            ));
+        }
+        Ok(path)
     }
+
+    /// The folder `name` means, if there is one in the store.
+    fn folder(&self, name: &Path) -> Option<PathBuf> {
+        let path = self.inside(name).ok()?;
+        let path = path.canonicalize().ok()?;
+        (path.is_dir() && path.starts_with(&self.root) && path != self.root).then_some(path)
+    }
+
+    /// Works out what `kss mv from to` would do, and refuses anything that
+    /// would overwrite: a file or folder already at `to` is an error, never
+    /// replaced. `from` is a file (as `show` takes it) or a folder, which moves
+    /// with everything in it.
+    pub fn plan_move(&self, from: &Path, to: &Path) -> Result<Move, String> {
+        let (from_path, to_path, is_dir) = match self.resolve(from)? {
+            Some(file) => (file, self.target(to)?, false),
+            None => match self.folder(from) {
+                Some(dir) => (dir, self.inside(to)?, true),
+                None => return Err(format!("{}: not in the store", from.display())),
+            },
+        };
+        if to_path == from_path {
+            return Err(format!("{} is already called that", self.name(&from_path)));
+        }
+        if is_dir && to_path.starts_with(&from_path) {
+            return Err(format!("cannot move {} into itself", self.name(&from_path)));
+        }
+        let taken = to_path.exists() || (is_dir && with_ext(&to_path).exists());
+        if taken {
+            return Err(format!(
+                "{} already exists: kss mv never overwrites. Pick another name, or `kss rm` it first",
+                self.name(&to_path)
+            ));
+        }
+        Ok(Move {
+            from: from_path,
+            to: to_path,
+            is_dir,
+        })
+    }
+
+    /// Does what `plan_move` worked out, then tidies away folders it left empty.
+    pub fn do_move(&self, plan: &Move) -> Result<(), String> {
+        use std::os::unix::fs::DirBuilderExt;
+        let fail = |e: std::io::Error| format!("{}: {e}", plan.to.display());
+        if let Some(dir) = plan.to.parent() {
+            fs::DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(dir)
+                .map_err(fail)?;
+        }
+        fs::rename(&plan.from, &plan.to).map_err(fail)?;
+        for dir in plan.from.ancestors().skip(1) {
+            // Only empty folders go; the store itself never does.
+            if dir == self.root || fs::remove_dir(dir).is_err() {
+                break;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// A rename worked out by `Store::plan_move`.
+pub struct Move {
+    pub from: PathBuf,
+    pub to: PathBuf,
+    pub is_dir: bool,
 }
 
 fn walk(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
@@ -251,6 +335,60 @@ mod tests {
         }
         assert_eq!(store.resolve(Path::new("missing")).unwrap(), None);
         assert_eq!(store.name(&want), "aws/root.txt");
+    }
+
+    #[test]
+    fn mv_renames_a_file_and_tidies_the_empty_folder() {
+        let (_dir, store) = store();
+        let plan = store
+            .plan_move(Path::new("root.txt"), Path::new("cloud/aws-root"))
+            .unwrap();
+        store.do_move(&plan).unwrap();
+        assert!(!store.root.join("aws").exists(), "empty folder is removed");
+        assert!(store.root.join("cloud/aws-root.age").is_file());
+        assert_eq!(store.name(&plan.to), "cloud/aws-root");
+    }
+
+    #[test]
+    fn mv_moves_a_folder_with_what_is_in_it() {
+        let (_dir, store) = store();
+        let plan = store
+            .plan_move(Path::new("aws"), Path::new("cloud/amazon"))
+            .unwrap();
+        assert!(plan.is_dir);
+        store.do_move(&plan).unwrap();
+        assert!(store.root.join("cloud/amazon/root.txt.age").is_file());
+        assert!(!store.root.join("aws").exists());
+    }
+
+    #[test]
+    fn mv_never_overwrites() {
+        let (_dir, store) = store();
+        let err = |from: &str, to: &str| store.plan_move(Path::new(from), Path::new(to)).err();
+        // a file that is there
+        let msg = err("aws/root.txt", "notes.md").expect("refused");
+        assert!(msg.contains("never overwrites"), "{msg}");
+        // a folder that is there
+        fs::create_dir_all(store.root.join("old")).unwrap();
+        assert!(err("aws", "old").is_some());
+        // a file standing where a folder would go
+        assert!(err("aws", "notes.md").is_some());
+        // nothing was changed
+        assert!(store.root.join("notes.md.age").is_file());
+        assert!(store.root.join("aws/root.txt.age").is_file());
+    }
+
+    #[test]
+    fn mv_refuses_nonsense() {
+        let (_dir, store) = store();
+        let err = |from: &str, to: &str| store.plan_move(Path::new(from), Path::new(to)).err();
+        assert!(err("missing", "x").is_some());
+        assert!(err("aws", "aws/inside").is_some());
+        assert!(err("notes.md", "notes.md").is_some());
+        assert!(err("notes.md", "../outside").is_some());
+        assert!(err("notes.md", ".kss/recipient").is_some());
+        assert!(err("notes.md", ".git/hooks/x").is_some());
+        assert!(err(".kss", "x").is_some());
     }
 
     #[test]

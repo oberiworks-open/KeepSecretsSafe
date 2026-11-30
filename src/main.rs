@@ -63,6 +63,10 @@ enum Commands {
     },
     /// Delete a file from the store
     Rm { name: PathBuf },
+    /// Rename or move a file, or a whole folder, inside the store. Needs no
+    /// passphrase, and never overwrites: if the new name is taken it stops
+    #[command(visible_alias = "rename")]
+    Mv { from: PathBuf, to: PathBuf },
     /// Import a KeePass database (GNOME Secrets, KeePassXC): one encrypted
     /// file per entry. Needs keepassxc-cli; prompts for the database password
     Import {
@@ -142,6 +146,7 @@ fn main() -> ExitCode {
                     force,
                 } => add(&store, &source, name.as_deref(), remove, force),
                 Commands::Rm { name } => rm(&store, &name),
+                Commands::Mv { from, to } => mv(&store, &from, &to),
                 Commands::Import {
                     database,
                     prefix,
@@ -384,6 +389,33 @@ fn rm(store: &Store, name: &Path) -> Done {
         &[path.as_path()],
         &format!("delete: {shown}"),
         vec![format!("deleted {shown}")],
+    )
+}
+
+fn mv(store: &Store, from: &Path, to: &Path) -> Done {
+    let plan = store.plan_move(from, to)?;
+    let count = if plan.is_dir {
+        store
+            .encrypted()?
+            .iter()
+            .filter(|p| p.starts_with(&plan.from))
+            .count()
+    } else {
+        1
+    };
+    store.do_move(&plan)?;
+    let (old, new) = (store.name(&plan.from), store.name(&plan.to));
+    let what = if plan.is_dir {
+        let s = if count == 1 { "" } else { "s" };
+        format!("moved {old} -> {new} ({count} file{s})")
+    } else {
+        format!("renamed {old} -> {new}")
+    };
+    committed(
+        store,
+        &[plan.from.as_path(), plan.to.as_path()],
+        &format!("update: rename {old} to {new}"),
+        vec![what],
     )
 }
 
