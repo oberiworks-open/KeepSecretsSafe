@@ -43,9 +43,8 @@ kss show notes/servers
   safe to keep because it is locked with your passphrase.
 
 The store is the directory `~/.local/share/keepsecretssafe/` (mode 0700).
-Pass `--store DIR` or set `KSS_STORE=DIR` to use another. To use the store
-on another machine, copy the store directory and the key file, then type the
-passphrase.
+To use it on another machine, copy the store directory and the key file, then
+type the passphrase. For a second store, see [More than one store](#more-than-one-store).
 
 ## How it works
 
@@ -53,13 +52,38 @@ passphrase.
 locked with your passphrase (age's scrypt, the same as `age -p`). The store
 keeps only the key's public half, in `.kss/recipient`, and each file you add
 is encrypted to it. So adding a file never asks for the passphrase, and
-opening one needs both the key file and the passphrase. `kss init` refuses
-to run if a key file already exists, so it can't overwrite one.
+opening one needs both the key file and the passphrase. `kss init` never
+overwrites a key file: if you already have one, a new store reuses it.
 
 `kss passwd` changes the key file's passphrase. It does not re-encrypt your
 files, so if you change it because the old one leaked, anyone holding an old
 copy of the key file and the old passphrase can still open files made before.
 Back up the key file again after changing it.
+
+## More than one store
+
+```bash
+kss init --store OberiWorks        # a second store, by name
+kss add --store OberiWorks notes.txt work/notes
+kss ls --store OberiWorks
+```
+
+A **store name** (no slashes) is kept under
+`~/.local/share/keepsecretssafe-stores/`, so `OberiWorks` lives at
+`~/.local/share/keepsecretssafe-stores/OberiWorks`. A **full path**
+(`--store /mnt/usb/secrets`, or `~/secrets`) works too. A relative path such
+as `secrets` or `./work` is refused rather than put in whatever folder you
+are in, so stores don't end up scattered around your disk. `init` also
+refuses a folder that already has other things in it.
+
+A new store reuses the key you already have: `kss init` asks for your
+existing passphrase once, takes the public key from your key file, and makes
+nothing new. So there is one key file to back up, one passphrase, and one
+`kss unlock` opens every store. The cost is that a leaked key file and
+passphrase would open all of them.
+
+Without `--store`, commands use the default store. Set `KSS_STORE=OberiWorks`
+to make another one the default for a shell.
 
 ## Unlock and lock
 

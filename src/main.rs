@@ -206,6 +206,14 @@ fn init(root: &Path, with_git: bool) -> Done {
     use std::os::unix::fs::DirBuilderExt;
     let mut lines = Vec::new();
     let key_path = crypto::identity_path()?;
+    // Nothing new goes into a folder that already holds other things: a store
+    // made in the wrong place would mix with them.
+    if !root.join(RECIPIENT_FILE).exists() && non_empty_dir(root) {
+        return Err(format!(
+            "{} is not empty and is not a kss store. Use a new name or an empty folder",
+            root.display()
+        ));
+    }
     if root.join(RECIPIENT_FILE).exists() {
         // An existing store: the only thing left to add is git. Its key and
         // files are not touched, and no passphrase is needed.
@@ -228,35 +236,43 @@ fn init(root: &Path, with_git: bool) -> Done {
         ));
         return put_under_git(&store, lines);
     }
-    if key_path.exists() {
-        return Err(format!(
-            "a key already exists at {}. A new store needs a new key, and replacing this one \
-             would lock you out of any store it made: move it aside first, or set KSS_IDENTITY \
-             to a different file",
+    // Ask first, so a mistyped passphrase leaves nothing behind. A key you
+    // already have is reused, so every store opens with the same key file and
+    // passphrase (and one `kss unlock` opens them all); only the first store
+    // makes a key.
+    let reused = key_path.exists();
+    let (new_key_file, public) = if reused {
+        eprintln!(
+            "kss: using your existing key {}: type its passphrase (nothing new is made)",
             key_path.display()
-        ));
-    }
-    // Ask first, so a mistyped passphrase leaves nothing behind.
-    eprintln!(
-        "kss: choose a passphrase. You need it, and the key file kss makes, to open the store. \
-         There is no way to recover a forgotten passphrase."
-    );
-    let passphrase = crypto::ask_new_passphrase("Passphrase")?;
-    let (key, public) = crypto::new_key(passphrase)?;
+        );
+        let text = crypto::ask_and_open_key()?;
+        let public = crypto::parse_key(&text)?[0].to_public().to_string();
+        (None, public)
+    } else {
+        eprintln!(
+            "kss: choose a passphrase. You need it, and the key file kss makes, to open the \
+             store. There is no way to recover a forgotten passphrase."
+        );
+        let (key, public) = crypto::new_key(crypto::ask_new_passphrase("Passphrase")?)?;
+        (Some(key), public)
+    };
     std::fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
         .create(root.join(crypto::META_DIR))
         .map_err(|e| format!("{}: {e}", root.display()))?;
     let store = Store::open(root)?;
-    if let Some(dir) = key_path.parent().filter(|d| !d.as_os_str().is_empty()) {
-        std::fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(dir)
-            .map_err(|e| format!("{}: {e}", dir.display()))?;
+    if let Some(key) = &new_key_file {
+        if let Some(dir) = key_path.parent().filter(|d| !d.as_os_str().is_empty()) {
+            std::fs::DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(dir)
+                .map_err(|e| format!("{}: {e}", dir.display()))?;
+        }
+        write_atomic(&key_path, key, 0o600)?;
     }
-    write_atomic(&key_path, &key, 0o600)?;
     write_atomic(
         &store.root.join(RECIPIENT_FILE),
         format!("{public}\n").as_bytes(),
@@ -264,17 +280,28 @@ fn init(root: &Path, with_git: bool) -> Done {
     )?;
     lines.push(format!("store ready at {}", store.root.display()));
     lines.push(format!("key file: {}", key_path.display()));
-    lines.push(
-        "back up the key file now (a password manager is a good place): without it the store \
-         cannot be opened, even with the passphrase. A copy of the key file is safe to keep: \
-         it is locked with your passphrase"
-            .to_string(),
-    );
+    if reused {
+        lines.push(
+            "this store opens with the same key file and passphrase as your others".to_string(),
+        );
+    } else {
+        lines.push(
+            "back up the key file now (a password manager is a good place): without it the \
+             store cannot be opened, even with the passphrase. A copy of the key file is safe \
+             to keep: it is locked with your passphrase"
+                .to_string(),
+        );
+    }
     if with_git && !git::is_repo(&store.root) {
         return put_under_git(&store, lines);
     }
     lines.push("next: `kss unlock`, then `kss add`, `kss edit` or `kss import`".to_string());
     Ok(lines)
+}
+
+/// Whether `dir` exists and has anything in it.
+fn non_empty_dir(dir: &Path) -> bool {
+    std::fs::read_dir(dir).is_ok_and(|mut entries| entries.next().is_some())
 }
 
 /// Makes the store a git repository: `git init`, the `.gitignore` that lets
@@ -548,6 +575,15 @@ mod tests {
         )
         .unwrap();
         dir
+    }
+
+    #[test]
+    fn init_refuses_a_folder_that_has_other_things_in_it() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("holiday-photos.txt"), b"x").unwrap();
+        let err = init(dir.path(), false).unwrap_err();
+        assert!(err.contains("not empty"), "{err}");
+        assert!(!dir.path().join(".kss").exists(), "nothing was added to it");
     }
 
     #[test]
