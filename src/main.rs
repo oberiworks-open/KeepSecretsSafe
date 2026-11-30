@@ -30,8 +30,7 @@ struct Cli {
 #[derive(Subcommand, Debug)]
 enum Commands {
     /// Create a store, with a .kss-recipients listing your own public key
-    /// and any --recipient you give (add an offline backup key here: make
-    /// one with `kss keygen`)
+    /// and any --recipient you give
     Init {
         /// Also encrypt to this public key (age1… or ssh-ed25519 …); repeatable
         #[arg(long = "recipient", short = 'r')]
@@ -252,7 +251,7 @@ fn init(root: &Path, recipients: &[String], with_git: bool) -> Done {
         if recipients.is_empty() {
             lines.push(
                 "only your own key is listed: keep a copy of your identity file \
-                 somewhere safe (e.g. Bitwarden), or also list a backup key"
+                 somewhere safe (e.g. Bitwarden)"
                     .to_string(),
             );
         }
