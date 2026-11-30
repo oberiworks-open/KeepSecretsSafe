@@ -55,7 +55,9 @@ fn run_editor(file: &Path) -> Result<(), String> {
     if status.success() {
         Ok(())
     } else {
-        Err(format!("the editor '{editor}' failed ({status}); nothing saved"))
+        Err(format!(
+            "the editor '{editor}' failed ({status}); nothing saved"
+        ))
     }
 }
 

@@ -156,10 +156,7 @@ pub fn import(store: &Store, args: &ImportArgs) -> Result<Imported, String> {
         .collect();
     let column = |name: &str| header.iter().position(|h| h == name);
     let (Some(group_col), Some(title_col)) = (column("group"), column("title")) else {
-        return Err(format!(
-            "unexpected export columns: {}",
-            header.join(", ")
-        ));
+        return Err(format!("unexpected export columns: {}", header.join(", ")));
     };
 
     let mut written = Vec::new();
@@ -218,7 +215,11 @@ mod tests {
     #[test]
     fn entries_go_under_the_prefix_without_the_root_group() {
         assert_eq!(
-            entry_path(Path::new("gnome-secrets"), "Root/Email/Work", "Gmail / main"),
+            entry_path(
+                Path::new("gnome-secrets"),
+                "Root/Email/Work",
+                "Gmail / main"
+            ),
             PathBuf::from("gnome-secrets/Email/Work/Gmail - main")
         );
         assert_eq!(

@@ -130,7 +130,10 @@ pub fn encrypt_with_passphrase(plain: &[u8], passphrase: SecretString) -> Result
 }
 
 /// Decrypts what `encrypt_with_passphrase` (or `age -p`) wrote.
-pub fn decrypt_with_passphrase(ciphertext: &[u8], passphrase: SecretString) -> Result<Plain, String> {
+pub fn decrypt_with_passphrase(
+    ciphertext: &[u8],
+    passphrase: SecretString,
+) -> Result<Plain, String> {
     let identity = age::scrypt::Identity::new(passphrase);
     let reader = age::armor::ArmoredReader::new(ciphertext);
     let decryptor = age::Decryptor::new(reader).map_err(|e| e.to_string())?;
@@ -149,10 +152,12 @@ pub fn decrypt_with_passphrase(ciphertext: &[u8], passphrase: SecretString) -> R
 
 /// The identity file's text, asking for its passphrase if it has one.
 pub fn read_identity_text(path: &Path) -> Result<Zeroizing<String>, String> {
-    let bytes = Zeroizing::new(std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?);
+    let bytes =
+        Zeroizing::new(std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?);
     let plain = if is_age(&bytes) {
         let passphrase = ask_passphrase(&format!("Passphrase for {}", path.display()), false)?;
-        decrypt_with_passphrase(&bytes, passphrase).map_err(|e| format!("{}: {e}", path.display()))?
+        decrypt_with_passphrase(&bytes, passphrase)
+            .map_err(|e| format!("{}: {e}", path.display()))?
     } else {
         Zeroizing::new(bytes.to_vec())
     };
@@ -163,7 +168,8 @@ pub fn read_identity_text(path: &Path) -> Result<Zeroizing<String>, String> {
 
 /// Whether identity text is an age (X25519) key, as `kss keygen` writes.
 pub fn is_age_identity(text: &str) -> bool {
-    text.lines().any(|l| l.trim().starts_with("AGE-SECRET-KEY-"))
+    text.lines()
+        .any(|l| l.trim().starts_with("AGE-SECRET-KEY-"))
 }
 
 /// Who a file in `dir` is encrypted to.
@@ -253,8 +259,14 @@ pub fn recipients_for(dir: &Path, root: &Path) -> Result<Recipients, String> {
 /// Checks that each of `keys` is a recipient age can encrypt to.
 pub fn check_recipients(keys: &[String]) -> Result<(), String> {
     for key in keys {
-        read_recipients(vec![key.clone()], vec![], vec![], None, &mut StdinGuard::new(false))
-            .map_err(|e| format!("recipient {key}: {e}"))?;
+        read_recipients(
+            vec![key.clone()],
+            vec![],
+            vec![],
+            None,
+            &mut StdinGuard::new(false),
+        )
+        .map_err(|e| format!("recipient {key}: {e}"))?;
     }
     Ok(())
 }
@@ -325,9 +337,11 @@ mod tests {
     #[test]
     fn passphrase_round_trip_and_wrong_passphrase() {
         let (text, _) = generate();
-        let sealed =
-            encrypt_with_passphrase(text.as_bytes(), SecretString::from("correct horse".to_string()))
-                .unwrap();
+        let sealed = encrypt_with_passphrase(
+            text.as_bytes(),
+            SecretString::from("correct horse".to_string()),
+        )
+        .unwrap();
         assert!(sealed.starts_with(b"-----BEGIN AGE ENCRYPTED FILE-----"));
         assert!(is_age(&sealed));
         let opened =
@@ -340,7 +354,10 @@ mod tests {
     #[test]
     fn generated_keys_parse_and_match() {
         let (text, public) = generate();
-        let line = text.lines().find(|l| l.starts_with("AGE-SECRET-KEY-")).unwrap();
+        let line = text
+            .lines()
+            .find(|l| l.starts_with("AGE-SECRET-KEY-"))
+            .unwrap();
         let identity: age::x25519::Identity = line.parse().unwrap();
         assert_eq!(identity.to_public().to_string(), public);
     }
