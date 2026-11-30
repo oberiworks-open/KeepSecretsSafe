@@ -10,9 +10,7 @@
 //! 0700, socket 0600). The agent makes itself non-dumpable (no ptrace, no
 //! core dumps) and locks its memory, the key included, out of swap.
 
-use crate::crypto::{
-    decrypt_with, identity_path, is_age_identity, read_identity_text, Plain,
-};
+use crate::crypto::{decrypt_with, identity_path, is_age_identity, read_identity_text, Plain};
 use age::Identity;
 use std::io::{Read, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -38,7 +36,9 @@ const MAX_FRAME: usize = 256 << 20;
 pub fn parse_duration(text: &str) -> Result<Duration, String> {
     let bad = || format!("'{text}': not a duration (like 90s, 15m or 1h)");
     let text = text.trim();
-    let split = text.find(|c: char| !c.is_ascii_digit()).unwrap_or(text.len());
+    let split = text
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(text.len());
     let (number, unit) = text.split_at(split);
     let n: u64 = number.parse().map_err(|_| bad())?;
     let seconds = match unit.trim() {
@@ -71,7 +71,10 @@ pub fn lock_after(flag: Option<&str>) -> Result<Duration, String> {
     if let Some(flag) = flag {
         return parse_duration(flag).map_err(|e| format!("--timeout {e}"));
     }
-    if let Some(env) = std::env::var("KSS_LOCK_AFTER").ok().filter(|v| !v.is_empty()) {
+    if let Some(env) = std::env::var("KSS_LOCK_AFTER")
+        .ok()
+        .filter(|v| !v.is_empty())
+    {
         return parse_duration(&env).map_err(|e| format!("KSS_LOCK_AFTER {e}"));
     }
     if let Some(file) = crate::crypto::config_dir().map(|d| d.join("keepsecretssafe/config.toml")) {
@@ -377,7 +380,11 @@ pub fn serve(lock_at: u64) -> ExitCode {
     let Some(dir) = socket.parent() else {
         return fail("the socket path has no directory");
     };
-    if let Err(e) = std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir) {
+    if let Err(e) = std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(dir)
+    {
         return fail(&format!("cannot create {}: {e}", dir.display()));
     }
     // A socket left by an agent that was killed: nothing answers it.

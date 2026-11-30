@@ -60,12 +60,16 @@ pub fn commit(store: &Path, paths: &[&Path], message: &str) -> Result<Option<Str
     run(add, "add")?;
     // Nothing staged for these paths: no empty commits.
     let mut staged = git(store);
-    staged.args(["diff", "--cached", "--quiet", "--"]).args(paths);
+    staged
+        .args(["diff", "--cached", "--quiet", "--"])
+        .args(paths);
     if staged.status().is_ok_and(|s| s.success()) {
         return Ok(None);
     }
     let mut commit = git(store);
-    commit.args(["commit", "-q", "-m", message, "--"]).args(paths);
+    commit
+        .args(["commit", "-q", "-m", message, "--"])
+        .args(paths);
     run(commit, "commit")?;
     Ok(Some(format!("committed: {message}")))
 }

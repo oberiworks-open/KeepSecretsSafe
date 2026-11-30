@@ -238,7 +238,12 @@ mod tests {
     fn names_resolve_by_path_or_file_name() {
         let (_dir, store) = store();
         let want = store.root.join("aws/root.txt.age");
-        for name in ["aws/root.txt.age", "aws/root.txt", "root.txt", "root.txt.age"] {
+        for name in [
+            "aws/root.txt.age",
+            "aws/root.txt",
+            "root.txt",
+            "root.txt.age",
+        ] {
             assert_eq!(
                 store.resolve(Path::new(name)).unwrap(),
                 Some(want.clone()),

@@ -17,7 +17,7 @@ use store::{default_root, read, write_atomic, Store};
 use zeroize::Zeroizing;
 
 #[derive(Parser, Debug)]
-#[command(name = "kss", version, about = "KeepSecretsSafe: files kept age-encrypted in a local store, optionally backed by git")]
+#[command(name = "kss", version = env!("KSS_BUILD_VERSION"), about = "KeepSecretsSafe: files kept age-encrypted in a local store, optionally backed by git")]
 struct Cli {
     /// The store directory [default: $XDG_DATA_HOME/keepsecretssafe, else ~/.local/share/keepsecretssafe]
     #[arg(long, global = true, env = "KSS_STORE")]
@@ -305,7 +305,12 @@ fn edit(store: &Store, name: &Path, tmp_ok: bool) -> Done {
         Some(edited) => {
             let verb = if edited.created { "add" } else { "update" };
             let message = format!("{verb}: {}", store.name(&edited.path));
-            committed(store, &[edited.path.as_path()], &message, vec![edited.message])
+            committed(
+                store,
+                &[edited.path.as_path()],
+                &message,
+                vec![edited.message],
+            )
         }
     }
 }
@@ -364,7 +369,11 @@ fn add(store: &Store, source: &Path, name: Option<&Path>, remove: bool, force: b
     write_atomic(&dest, &encrypt(&plain, &recipients.list)?, 0o644)?;
     let mut lines = vec![format!(
         "encrypted {} -> {} (for {})",
-        if stdin { "stdin".to_string() } else { source.display().to_string() },
+        if stdin {
+            "stdin".to_string()
+        } else {
+            source.display().to_string()
+        },
         store.name(&dest),
         recipients.source
     )];
@@ -454,14 +463,20 @@ fn rekey(store: &Store, names: &[PathBuf]) -> Done {
 
 fn check(store: &Store) -> Done {
     if !git::is_repo(&store.root) {
-        return Err(format!("{} is not in a git repository", store.root.display()));
+        return Err(format!(
+            "{} is not in a git repository",
+            store.root.display()
+        ));
     }
     let mut bad = Vec::new();
     let mut good = 0;
     for name in git::tracked(&store.root)? {
         let file = Path::new(&name);
         let base = file.file_name().map(|n| n.to_string_lossy().into_owned());
-        if matches!(base.as_deref(), Some(".gitkeep" | ".gitignore" | RECIPIENTS)) {
+        if matches!(
+            base.as_deref(),
+            Some(".gitkeep" | ".gitignore" | RECIPIENTS)
+        ) {
             continue;
         }
         if !store::is_age_name(file) {
@@ -513,7 +528,11 @@ fn keygen(output: &Path, passphrase: bool) -> Done {
         .and_then(|_| file.sync_all())
         .map_err(|e| format!("{}: {e}", output.display()))?;
     println!("{public}");
-    let protected = if passphrase { ", passphrase-protected" } else { "" };
+    let protected = if passphrase {
+        ", passphrase-protected"
+    } else {
+        ""
+    };
     Ok(vec![format!(
         "wrote {}{protected} (keep a copy somewhere safe; the line above is its public key)",
         output.display()
@@ -537,10 +556,7 @@ fn passwd(remove: bool) -> Done {
     let new: Zeroizing<Vec<u8>> = if remove {
         Zeroizing::new(text.as_bytes().to_vec())
     } else {
-        let pass = crypto::ask_passphrase(
-            &format!("New passphrase for {}", path.display()),
-            true,
-        )?;
+        let pass = crypto::ask_passphrase(&format!("New passphrase for {}", path.display()), true)?;
         Zeroizing::new(crypto::encrypt_with_passphrase(text.as_bytes(), pass)?)
     };
     write_atomic(&path, &new, 0o600)?;
