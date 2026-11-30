@@ -1,5 +1,7 @@
 //! `kss unlock`: an agent, like ssh-agent, that holds the unlocked key
-//! until a fixed time, then locks (forgets the key and exits).
+//! until a fixed time, then locks (forgets the key and exits). It also
+//! locks when the screen locks or the machine sleeps or shuts down (see
+//! `lockwatch`).
 //!
 //! The lock time counts from unlock, not from last use: using the store
 //! never extends it. Default 15 minutes; `--timeout`, then `KSS_LOCK_AFTER`,
@@ -10,7 +12,7 @@
 //! 0700, socket 0600). The agent makes itself non-dumpable (no ptrace, no
 //! core dumps) and locks its memory, the key included, out of swap.
 
-use crate::crypto::{decrypt_with, identity_path, is_age_identity, read_identity_text, Plain};
+use crate::crypto::{ask_and_open_key, decrypt_with, parse_key, Plain};
 use age::Identity;
 use std::io::{Read, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -200,7 +202,7 @@ pub fn status() -> Result<Vec<String>, String> {
     }])
 }
 
-/// `kss unlock`: ask for the passphrase here, then hand the unlocked key
+/// `kss unlock`: ask for the passphrase here, open the store's key, then hand it
 /// to a background agent over a pipe (never a file).
 pub fn unlock(timeout: Option<&str>) -> Result<Vec<String>, String> {
     use std::os::unix::process::CommandExt;
@@ -212,15 +214,8 @@ pub fn unlock(timeout: Option<&str>) -> Result<Vec<String>, String> {
         ));
     }
     check_socket_path(&socket_path()?)?;
-    let path = identity_path()?;
-    let text = read_identity_text(&path)?;
-    if !is_age_identity(&text) {
-        return Err(format!(
-            "{} is not a kss/age key; the agent only holds those (make one with `kss keygen --passphrase`)",
-            path.display()
-        ));
-    }
-    parse_identities(&text)?;
+    let text = ask_and_open_key()?;
+    parse_key(&text)?;
 
     let lock_at = now() + after.as_secs();
     let exe = std::env::current_exe().map_err(|e| format!("cannot find kss itself: {e}"))?;
@@ -271,19 +266,6 @@ pub fn unlock(timeout: Option<&str>) -> Result<Vec<String>, String> {
 }
 
 // ---- the agent itself -----------------------------------------------------
-
-fn parse_identities(text: &str) -> Result<Vec<age::x25519::Identity>, String> {
-    let keys: Vec<age::x25519::Identity> = text
-        .lines()
-        .map(str::trim)
-        .filter(|l| l.starts_with("AGE-SECRET-KEY-"))
-        .map(|l| l.parse().map_err(|e| format!("identity: {e}")))
-        .collect::<Result<_, String>>()?;
-    if keys.is_empty() {
-        return Err("no AGE-SECRET-KEY in the identity".to_string());
-    }
-    Ok(keys)
-}
 
 type Keys = Arc<Mutex<Option<Vec<age::x25519::Identity>>>>;
 
@@ -357,7 +339,7 @@ pub fn serve(lock_at: u64) -> ExitCode {
     if std::io::stdin().read_to_string(&mut text).is_err() {
         return fail("cannot read the key from stdin");
     }
-    let ids = match parse_identities(&text) {
+    let ids = match parse_key(&text) {
         Ok(ids) => ids,
         Err(e) => return fail(&e),
     };
@@ -407,6 +389,13 @@ pub fn serve(lock_at: u64) -> ExitCode {
             }
             shut(&keys, &socket);
         });
+    }
+
+    // Lock when the screen locks, or the machine sleeps or shuts down.
+    {
+        let keys = keys.clone();
+        let socket = socket.clone();
+        crate::lockwatch::spawn(Arc::new(move || shut(&keys, &socket)));
     }
 
     for stream in listener.incoming() {
@@ -467,12 +456,5 @@ mod tests {
         let mut huge = vec![DECRYPT];
         huge.extend_from_slice(&u32::MAX.to_be_bytes());
         assert!(read_frame(&mut huge.as_slice()).is_err());
-    }
-
-    #[test]
-    fn identities_parse_from_keygen_text() {
-        let (text, _) = crate::crypto::generate();
-        assert_eq!(parse_identities(&text).unwrap().len(), 1);
-        assert!(parse_identities("# nothing here\n").is_err());
     }
 }

@@ -7,7 +7,7 @@
 //! success, an editor error, a panic (it is dropped), and Ctrl-C (kss
 //! ignores SIGINT while the editor runs, so it lives to clean up).
 
-use crate::crypto::{encrypt, recipients_for, Identities};
+use crate::crypto::{encrypt, recipient, Opener};
 use crate::store::{read, write_atomic, Store};
 use std::io::{Seek, Write};
 use std::path::{Path, PathBuf};
@@ -81,7 +81,7 @@ pub struct Edited {
 pub fn edit(store: &Store, name: &Path, tmp_ok: bool) -> Result<Option<Edited>, String> {
     let (path, original) = match store.resolve(name)? {
         Some(path) => {
-            let plain = Identities::load()?
+            let plain = Opener::load()?
                 .decrypt(&read(&path)?)
                 .map_err(|e| format!("{}: cannot decrypt: {e}", store.name(&path)))?;
             (path, Some(plain))
@@ -116,18 +116,11 @@ pub fn edit(store: &Store, name: &Path, tmp_ok: bool) -> Result<Option<Edited>, 
         _ => {}
     }
 
-    let dir = path.parent().unwrap_or(&store.root);
-    let recipients = recipients_for(dir, &store.root)?;
-    recipients.warn_if_fallback();
-    let bytes = encrypt(&edited, &recipients.list)?;
+    let bytes = encrypt(&edited, &recipient(&store.root)?)?;
     write_atomic(&path, &bytes, 0o644)?;
     Ok(Some(Edited {
         created: original.is_none(),
-        message: format!(
-            "saved {} (encrypted for {})",
-            store.name(&path),
-            recipients.source
-        ),
+        message: format!("saved {}", store.name(&path)),
         path,
     }))
 }

@@ -1,19 +1,30 @@
-//! age encryption: identities, recipients, and the two directions.
-//! Adapted from pathrc's `crypto.rs`.
+//! age encryption for a single store.
+//!
+//! A store has one key, made when it is created. Every file is encrypted to
+//! that key's public half. The key itself is a file kept *outside* the store,
+//! in the user's config directory, encrypted with their passphrase (age's
+//! scrypt, the same as `age -p`). Opening the store takes both the key file
+//! and the passphrase, so a copy of the store alone (a git remote, a stolen
+//! backup) opens nothing. There are no recipient lists to manage.
 //!
 //! Decrypted text only ever lives in memory (`Zeroizing`, wiped on drop),
 //! except while `kss edit` has it open in the editor.
 
-use age::cli_common::{read_identities, read_recipients, StdinGuard};
-use age::secrecy::SecretString;
+use age::secrecy::{ExposeSecret, SecretString};
 use age::{Identity, Recipient};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use zeroize::Zeroizing;
 
-/// The recipients file looked for from a file's directory up to the repo
-/// root when encrypting.
-pub const RECIPIENTS: &str = ".kss-recipients";
+/// The store's own bookkeeping directory.
+pub const META_DIR: &str = ".kss";
+/// The store's public key: all that is needed to add a file. It lives in the
+/// store; the private key does not.
+pub const RECIPIENT_FILE: &str = ".kss/recipient";
+
+/// The shortest passphrase `kss init` and `kss passwd` accept: it is the
+/// only thing protecting the store.
+pub const MIN_PASSPHRASE: usize = 8;
 
 /// Plaintext, wiped from memory when dropped.
 pub type Plain = Zeroizing<Vec<u8>>;
@@ -26,94 +37,53 @@ pub fn config_dir() -> Option<PathBuf> {
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
 }
 
-/// The identity file: `KSS_IDENTITY`, else
-/// `$XDG_CONFIG_HOME/keepsecretssafe/identity`.
-///
-/// There is deliberately no fallback to `~/.ssh/id_ed25519`: an SSH key gets
-/// rotated for its own reasons, and rotating it would lock you out of the
-/// store. Someone who really wants their SSH key can set `KSS_IDENTITY` to
-/// it.
+/// The key file: `KSS_IDENTITY`, else
+/// `$XDG_CONFIG_HOME/keepsecretssafe/identity`. It need not exist yet.
 pub fn identity_path() -> Result<PathBuf, String> {
     if let Some(path) = std::env::var_os("KSS_IDENTITY").filter(|p| !p.is_empty()) {
-        let path = PathBuf::from(path);
-        return if path.is_file() {
-            Ok(path)
-        } else {
-            Err(format!("KSS_IDENTITY {}: no such file", path.display()))
-        };
+        return Ok(PathBuf::from(path));
     }
     config_dir()
         .map(|c| c.join("keepsecretssafe").join("identity"))
-        .filter(|path| path.is_file())
-        .ok_or_else(|| {
-            "no kss identity: create one with `kss keygen ~/.config/keepsecretssafe/identity`, \
-             or set KSS_IDENTITY to an existing age or SSH key"
-                .to_string()
-        })
+        .ok_or_else(|| "cannot find your config directory: set KSS_IDENTITY".to_string())
 }
 
-/// The user's identities, read once per run: the unlocked agent if one
-/// is running (`kss unlock`), else the identity file. Passphrase-protected
-/// ones prompt on the terminal.
-pub enum Identities {
-    Local(Vec<Box<dyn Identity>>),
-    Agent,
+// ---- the passphrase -------------------------------------------------------
+
+/// Asks for a passphrase on the terminal. Never through a pinentry dialog:
+/// kss is a terminal tool, and a GUI prompt that opens behind the terminal
+/// looks like nothing happened.
+pub fn ask_passphrase(prompt: &str) -> Result<SecretString, String> {
+    let typed = Zeroizing::new(
+        rpassword::prompt_password(format!("{prompt}: "))
+            .map_err(|e| format!("cannot read the passphrase from the terminal: {e}"))?,
+    );
+    Ok(SecretString::from(typed.to_string()))
 }
 
-impl Identities {
-    pub fn load() -> Result<Identities, String> {
-        if crate::agent::is_running() {
-            return Ok(Identities::Agent);
-        }
-        let path = identity_path()?;
-        let name = path.to_string_lossy().into_owned();
-        read_identities(vec![name.clone()], None, &mut StdinGuard::new(false))
-            .map(Identities::Local)
-            .map_err(|error| format!("identity {name}: {error}"))
+/// Asks for a new passphrase twice, and checks it is long enough.
+pub fn ask_new_passphrase(prompt: &str) -> Result<SecretString, String> {
+    let first = ask_passphrase(prompt)?;
+    check_new_passphrase(&first)?;
+    let again = ask_passphrase("Type it again")?;
+    if first.expose_secret() != again.expose_secret() {
+        return Err("the two passphrases are different".to_string());
     }
-
-    /// Decrypts an armored or binary age file held in memory.
-    pub fn decrypt(&self, ciphertext: &[u8]) -> Result<Plain, String> {
-        match self {
-            Identities::Local(ids) => {
-                decrypt_with(ids.iter().map(|i| i.as_ref() as &dyn Identity), ciphertext)
-            }
-            Identities::Agent => crate::agent::decrypt(ciphertext),
-        }
-    }
+    Ok(first)
 }
 
-/// Decrypts an armored or binary age file with `identities`.
-pub fn decrypt_with<'a>(
-    identities: impl Iterator<Item = &'a dyn Identity>,
-    ciphertext: &[u8],
-) -> Result<Plain, String> {
-    let reader = age::armor::ArmoredReader::new(ciphertext);
-    let decryptor = age::Decryptor::new(reader).map_err(|e| e.to_string())?;
-    let mut stream = decryptor.decrypt(identities).map_err(|e| e.to_string())?;
-    let mut plain = Zeroizing::new(Vec::new());
-    stream.read_to_end(&mut plain).map_err(|e| e.to_string())?;
-    Ok(plain)
-}
-
-/// Asks for a passphrase on the terminal (or through pinentry). With
-/// `confirm`, asks twice and insists they match.
-pub fn ask_passphrase(description: &str, confirm: bool) -> Result<SecretString, String> {
-    use age::secrecy::ExposeSecret;
-    let passphrase = age::cli_common::read_secret(
-        description,
-        "Passphrase",
-        confirm.then_some("Confirm passphrase"),
-    )
-    .map_err(|e| format!("passphrase: {e}"))?;
-    if passphrase.expose_secret().is_empty() {
-        return Err("an empty passphrase protects nothing".to_string());
+/// Whether `passphrase` is acceptable for a new store or a changed one.
+pub fn check_new_passphrase(passphrase: &SecretString) -> Result<(), String> {
+    if passphrase.expose_secret().chars().count() < MIN_PASSPHRASE {
+        return Err(format!(
+            "the passphrase must be at least {MIN_PASSPHRASE} characters: it is all that protects the store"
+        ));
     }
-    Ok(passphrase)
+    Ok(())
 }
 
 /// Encrypts `plain` with a passphrase (scrypt), armored: the same format
-/// as `age -p -a`, which is what age reads as an encrypted identity file.
+/// as `age -p -a`.
 pub fn encrypt_with_passphrase(plain: &[u8], passphrase: SecretString) -> Result<Vec<u8>, String> {
     use age::armor::{ArmoredWriter, Format};
     let encryptor = age::Encryptor::with_user_passphrase(passphrase);
@@ -150,133 +120,78 @@ pub fn decrypt_with_passphrase(
     Ok(plain)
 }
 
-/// The identity file's text, asking for its passphrase if it has one.
-pub fn read_identity_text(path: &Path) -> Result<Zeroizing<String>, String> {
-    let bytes =
-        Zeroizing::new(std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?);
-    let plain = if is_age(&bytes) {
-        let passphrase = ask_passphrase(&format!("Passphrase for {}", path.display()), false)?;
-        decrypt_with_passphrase(&bytes, passphrase)
-            .map_err(|e| format!("{}: {e}", path.display()))?
-    } else {
-        Zeroizing::new(bytes.to_vec())
-    };
+// ---- the store's key ------------------------------------------------------
+
+/// A new store key, sealed with `passphrase`: (the `.kss/key` file's bytes,
+/// the public key for `.kss/recipient`).
+pub fn new_key(passphrase: SecretString) -> Result<(Vec<u8>, String), String> {
+    let identity = age::x25519::Identity::generate();
+    let public = identity.to_public().to_string();
+    let secret = identity.to_string();
+    let text = Zeroizing::new(format!("{}\n", secret.expose_secret()));
+    Ok((
+        encrypt_with_passphrase(text.as_bytes(), passphrase)?,
+        public,
+    ))
+}
+
+/// The key's text (`AGE-SECRET-KEY-1…`) from the bytes of a `.kss/key` file.
+pub fn open_key(key_file: &[u8], passphrase: SecretString) -> Result<Zeroizing<String>, String> {
+    let plain = decrypt_with_passphrase(key_file, passphrase)?;
     String::from_utf8(plain.to_vec())
         .map(Zeroizing::new)
-        .map_err(|_| format!("{}: not a text identity file", path.display()))
+        .map_err(|_| "the store's key is damaged".to_string())
 }
 
-/// Whether identity text is an age (X25519) key, as `kss keygen` writes.
-pub fn is_age_identity(text: &str) -> bool {
-    text.lines()
-        .any(|l| l.trim().starts_with("AGE-SECRET-KEY-"))
-}
-
-/// Who a file in `dir` is encrypted to.
-pub struct Recipients {
-    pub list: Vec<Box<dyn Recipient + Send>>,
-    /// Where they came from, for messages.
-    pub source: String,
-    /// No `.kss-recipients` was found: only the user's own identity.
-    pub fallback: bool,
-}
-
-impl Recipients {
-    /// One key is one lost laptop away from losing everything: say so.
-    pub fn warn_if_fallback(&self) {
-        if self.fallback {
-            eprintln!(
-                "kss: warning: no {RECIPIENTS} in the store, so this is encrypted to {} only. \
-                 Lose it and the file is gone, so keep a copy of the identity file somewhere safe.",
-                self.source
-            );
-        }
-    }
-}
-
-/// The public key of the user's own identity, as a line for
-/// `.kss-recipients`: the `age1…` of an age identity file, or the
-/// `<identity>.pub` of an SSH key.
-pub fn own_public_key() -> Result<String, String> {
-    let path = identity_path()?;
-    let text = read_identity_text(&path)?;
-    if let Some(line) = text
-        .lines()
-        .map(str::trim)
-        .find(|l| l.starts_with("AGE-SECRET-KEY-"))
-    {
-        let identity: age::x25519::Identity = line
-            .parse()
-            .map_err(|e| format!("{}: {e}", path.display()))?;
-        return Ok(identity.to_public().to_string());
-    }
-    let mut public = path.clone().into_os_string();
-    public.push(".pub");
-    let public = PathBuf::from(public);
-    let line = std::fs::read_to_string(&public).map_err(|e| {
+/// The store's key, from the key file, asking for the passphrase on the
+/// terminal.
+pub fn ask_and_open_key() -> Result<Zeroizing<String>, String> {
+    let file = identity_path()?;
+    let bytes = std::fs::read(&file).map_err(|e| {
         format!(
-            "cannot work out the public key of {} ({}: {e}); pass --recipient",
-            path.display(),
-            public.display()
+            "no key at {} ({e}). Copy your key file there from your backup, or point \
+             KSS_IDENTITY at it. `kss init` makes a new one, but it cannot open an \
+             existing store",
+            file.display()
         )
     })?;
-    Ok(line.trim().to_string())
+    open_key(&bytes, ask_passphrase("Passphrase")?).map_err(|e| format!("{}: {e}", file.display()))
 }
 
-/// The nearest `.kss-recipients` from `dir` up to `root` (age or SSH public
-/// keys, one per line, `#` comments), else the public key of the user's
-/// own identity.
-pub fn recipients_for(dir: &Path, root: &Path) -> Result<Recipients, String> {
-    let mut guard = StdinGuard::new(false);
-    let nearest = dir
-        .ancestors()
-        .take_while(|d| d.starts_with(root))
-        .map(|d| d.join(RECIPIENTS))
-        .find(|p| p.is_file());
-    let fallback = nearest.is_none();
-    let (files, identities, source) = match nearest {
-        Some(file) => {
-            let name = file.to_string_lossy().into_owned();
-            (vec![name.clone()], vec![], name)
-        }
-        None => {
-            let name = identity_path()?.to_string_lossy().into_owned();
-            (vec![], vec![name.clone()], format!("your identity {name}"))
-        }
-    };
-    let list = read_recipients(vec![], files, identities, None, &mut guard)
-        .map_err(|error| format!("recipients from {source}: {error}"))?;
-    if list.is_empty() {
-        return Err(format!("no recipients in {source}"));
+/// Parses the key text into identities.
+pub fn parse_key(text: &str) -> Result<Vec<age::x25519::Identity>, String> {
+    let keys: Vec<age::x25519::Identity> = text
+        .lines()
+        .map(str::trim)
+        .filter(|l| l.starts_with("AGE-SECRET-KEY-"))
+        .map(|l| l.parse().map_err(|e| format!("the store's key: {e}")))
+        .collect::<Result<_, String>>()?;
+    if keys.is_empty() {
+        return Err("the store's key is damaged: no AGE-SECRET-KEY in it".to_string());
     }
-    Ok(Recipients {
-        list,
-        source,
-        fallback,
-    })
+    Ok(keys)
 }
 
-/// Checks that each of `keys` is a recipient age can encrypt to.
-pub fn check_recipients(keys: &[String]) -> Result<(), String> {
-    for key in keys {
-        read_recipients(
-            vec![key.clone()],
-            vec![],
-            vec![],
-            None,
-            &mut StdinGuard::new(false),
+/// The store's public key, for encrypting. Needs no passphrase.
+pub fn recipient(root: &Path) -> Result<age::x25519::Recipient, String> {
+    let file = root.join(RECIPIENT_FILE);
+    let text = std::fs::read_to_string(&file).map_err(|e| {
+        format!(
+            "{}: {e} (is {} a kss store? make one with `kss init`)",
+            file.display(),
+            root.display()
         )
-        .map_err(|e| format!("recipient {key}: {e}"))?;
-    }
-    Ok(())
+    })?;
+    text.trim()
+        .parse()
+        .map_err(|e| format!("{}: {e}", file.display()))
 }
 
-/// Encrypts `plain` to `recipients` as a binary age file, readable by the
-/// `age` CLI too.
-pub fn encrypt(plain: &[u8], recipients: &[Box<dyn Recipient + Send>]) -> Result<Vec<u8>, String> {
-    let encryptor =
-        age::Encryptor::with_recipients(recipients.iter().map(|r| r.as_ref() as &dyn Recipient))
-            .map_err(|e| e.to_string())?;
+/// Encrypts `plain` to `recipient` as a binary age file, readable by the
+/// `age` CLI too (with the store's key).
+pub fn encrypt(plain: &[u8], recipient: &age::x25519::Recipient) -> Result<Vec<u8>, String> {
+    let encryptor = age::Encryptor::with_recipients(std::iter::once(recipient as &dyn Recipient))
+        .map_err(|e| e.to_string())?;
     let mut out = Vec::new();
     let mut writer = encryptor.wrap_output(&mut out).map_err(|e| e.to_string())?;
     writer.write_all(plain).map_err(|e| e.to_string())?;
@@ -290,75 +205,117 @@ pub fn is_age(bytes: &[u8]) -> bool {
         || bytes.starts_with(b"-----BEGIN AGE ENCRYPTED FILE-----")
 }
 
-/// A new X25519 identity: (file contents, public key).
-pub fn generate() -> (Zeroizing<String>, String) {
-    use age::secrecy::ExposeSecret;
-    let identity = age::x25519::Identity::generate();
-    let public = identity.to_public().to_string();
-    let secret = identity.to_string();
-    let text = Zeroizing::new(format!(
-        "# created by kss keygen\n# public key: {public}\n{}\n",
-        secret.expose_secret()
-    ));
-    (text, public)
+// ---- opening files --------------------------------------------------------
+
+/// Where decryption happens: the unlocked agent if one is running
+/// (`kss unlock`), else this process, with the key opened by passphrase.
+pub enum Opener {
+    Local(Vec<age::x25519::Identity>),
+    Agent,
+}
+
+impl Opener {
+    pub fn load() -> Result<Opener, String> {
+        if crate::agent::is_running() {
+            return Ok(Opener::Agent);
+        }
+        eprintln!("kss: locked; `kss unlock` keeps it open so you are not asked each time");
+        Ok(Opener::Local(parse_key(&ask_and_open_key()?)?))
+    }
+
+    /// Decrypts an age file held in memory.
+    pub fn decrypt(&self, ciphertext: &[u8]) -> Result<Plain, String> {
+        match self {
+            Opener::Local(ids) => decrypt_with(ids.iter().map(|i| i as &dyn Identity), ciphertext),
+            Opener::Agent => crate::agent::decrypt(ciphertext),
+        }
+    }
+}
+
+/// Decrypts an age file with `identities`.
+pub fn decrypt_with<'a>(
+    identities: impl Iterator<Item = &'a dyn Identity>,
+    ciphertext: &[u8],
+) -> Result<Plain, String> {
+    let reader = age::armor::ArmoredReader::new(ciphertext);
+    let decryptor = age::Decryptor::new(reader).map_err(|e| e.to_string())?;
+    let mut stream = decryptor.decrypt(identities).map_err(|e| e.to_string())?;
+    let mut plain = Zeroizing::new(Vec::new());
+    stream.read_to_end(&mut plain).map_err(|e| e.to_string())?;
+    Ok(plain)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn round_trip_with_an_x25519_identity() {
-        let identity = age::x25519::Identity::generate();
-        let recipients: Vec<Box<dyn Recipient + Send>> = vec![Box::new(identity.to_public())];
-        let sealed = encrypt(b"s3cret", &recipients).unwrap();
-        assert!(is_age(&sealed));
-
-        let identities = Identities::Local(vec![Box::new(identity)]);
-        assert_eq!(&identities.decrypt(&sealed).unwrap()[..], b"s3cret");
+    fn secret(s: &str) -> SecretString {
+        SecretString::from(s.to_string())
     }
 
     #[test]
-    fn the_wrong_identity_is_an_error_not_a_panic() {
-        let right = age::x25519::Identity::generate();
-        let recipients: Vec<Box<dyn Recipient + Send>> = vec![Box::new(right.to_public())];
-        let sealed = encrypt(b"x", &recipients).unwrap();
-        let wrong = Identities::Local(vec![Box::new(age::x25519::Identity::generate())]);
-        assert!(wrong.decrypt(&sealed).is_err());
-        assert!(wrong.decrypt(b"not age at all").is_err());
+    fn a_new_key_opens_with_its_passphrase_and_matches_its_public_key() {
+        let (file, public) = new_key(secret("correct horse")).unwrap();
+        assert!(file.starts_with(b"-----BEGIN AGE ENCRYPTED FILE-----"));
+        let text = open_key(&file, secret("correct horse")).unwrap();
+        let ids = parse_key(&text).unwrap();
+        assert_eq!(ids.len(), 1);
+        assert_eq!(ids[0].to_public().to_string(), public);
+    }
+
+    #[test]
+    fn the_wrong_passphrase_is_an_error() {
+        let (file, _) = new_key(secret("correct horse")).unwrap();
+        let err = open_key(&file, secret("wrong horse")).unwrap_err();
+        assert_eq!(err, "wrong passphrase");
+    }
+
+    #[test]
+    fn the_key_file_is_in_the_config_dir_unless_told_otherwise() {
+        // One test, because it sets process-wide environment variables.
+        std::env::set_var("KSS_IDENTITY", "/somewhere/else/id");
+        assert_eq!(
+            identity_path().unwrap(),
+            PathBuf::from("/somewhere/else/id")
+        );
+        std::env::remove_var("KSS_IDENTITY");
+        std::env::set_var("XDG_CONFIG_HOME", "/cfg");
+        assert_eq!(
+            identity_path().unwrap(),
+            PathBuf::from("/cfg/keepsecretssafe/identity")
+        );
+    }
+
+    #[test]
+    fn files_round_trip_through_the_store_key() {
+        let (file, public) = new_key(secret("correct horse")).unwrap();
+        let ids = parse_key(&open_key(&file, secret("correct horse")).unwrap()).unwrap();
+        let recipient: age::x25519::Recipient = public.parse().unwrap();
+        let sealed = encrypt(b"s3cret", &recipient).unwrap();
+        assert!(is_age(&sealed));
+        let opener = Opener::Local(ids);
+        assert_eq!(&opener.decrypt(&sealed).unwrap()[..], b"s3cret");
+    }
+
+    #[test]
+    fn another_key_cannot_open_the_file() {
+        let (_, public) = new_key(secret("correct horse")).unwrap();
+        let recipient: age::x25519::Recipient = public.parse().unwrap();
+        let sealed = encrypt(b"x", &recipient).unwrap();
+        let other = Opener::Local(vec![age::x25519::Identity::generate()]);
+        assert!(other.decrypt(&sealed).is_err());
+        assert!(other.decrypt(b"not age at all").is_err());
+    }
+
+    #[test]
+    fn short_passphrases_are_refused() {
+        assert!(check_new_passphrase(&secret("short")).is_err());
+        assert!(check_new_passphrase(&secret("long enough")).is_ok());
     }
 
     #[test]
     fn plain_text_is_not_age() {
         assert!(!is_age(b"hello\n"));
         assert!(!is_age(b""));
-    }
-
-    #[test]
-    fn passphrase_round_trip_and_wrong_passphrase() {
-        let (text, _) = generate();
-        let sealed = encrypt_with_passphrase(
-            text.as_bytes(),
-            SecretString::from("correct horse".to_string()),
-        )
-        .unwrap();
-        assert!(sealed.starts_with(b"-----BEGIN AGE ENCRYPTED FILE-----"));
-        assert!(is_age(&sealed));
-        let opened =
-            decrypt_with_passphrase(&sealed, SecretString::from("correct horse".to_string()))
-                .unwrap();
-        assert_eq!(&opened[..], text.as_bytes());
-        assert!(decrypt_with_passphrase(&sealed, SecretString::from("wrong".to_string())).is_err());
-    }
-
-    #[test]
-    fn generated_keys_parse_and_match() {
-        let (text, public) = generate();
-        let line = text
-            .lines()
-            .find(|l| l.starts_with("AGE-SECRET-KEY-"))
-            .unwrap();
-        let identity: age::x25519::Identity = line.parse().unwrap();
-        assert_eq!(identity.to_public().to_string(), public);
     }
 }

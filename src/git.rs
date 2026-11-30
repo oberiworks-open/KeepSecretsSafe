@@ -6,14 +6,15 @@ use std::path::Path;
 use std::process::{Command, ExitCode};
 
 /// What the gitignore of a new git-backed store says: track only the
-/// encrypted files and the recipients list.
+/// encrypted files and the store's public key.
 pub const GITIGNORE: &str = "\
-# kss store: only encrypted files and the recipients list are tracked.
+# kss store: only encrypted files and the store's public key are tracked.
 *
 !*/
 !*.age
 !.gitignore
-!.kss-recipients
+!.kss/
+!.kss/recipient
 ";
 
 fn git(store: &Path) -> Command {

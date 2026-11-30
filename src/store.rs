@@ -73,7 +73,7 @@ impl Store {
     }
 
     /// Every other file in the store that isn't the store's own bookkeeping
-    /// (recipients, .gitignore, .gitkeep, interrupted writes): plain text
+    /// (.gitignore, .gitkeep, interrupted writes; `.kss` is not walked): plain text
     /// that shouldn't be there. Sorted.
     pub fn plaintext(&self) -> Result<Vec<PathBuf>, String> {
         let mut files = Vec::new();
@@ -84,7 +84,7 @@ impl Store {
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_default();
             !is_age_name(p)
-                && ![".gitkeep", ".gitignore", crate::crypto::RECIPIENTS].contains(&name.as_str())
+                && ![".gitkeep", ".gitignore"].contains(&name.as_str())
                 && !name.starts_with(".kss-write-")
                 && !name.starts_with(".pre-commit")
         });
@@ -172,7 +172,7 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
     let entries = fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     for entry in entries {
         let entry = entry.map_err(|e| format!("{}: {e}", dir.display()))?;
-        if entry.file_name() == ".git" {
+        if entry.file_name() == ".git" || entry.file_name() == crate::crypto::META_DIR {
             continue;
         }
         let kind = entry
@@ -228,7 +228,6 @@ mod tests {
         fs::write(dir.path().join("aws/root.txt.age"), b"x").unwrap();
         fs::write(dir.path().join("notes.md.age"), b"x").unwrap();
         fs::write(dir.path().join(".gitignore"), b"*").unwrap();
-        fs::write(dir.path().join(".kss-recipients"), b"age1").unwrap();
         fs::write(dir.path().join("left-behind.txt"), b"plain").unwrap();
         let store = Store::open(dir.path()).unwrap();
         (dir, store)
