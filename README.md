@@ -157,7 +157,10 @@ kss init --git
 ```
 
 This also makes the store a git repository, so every change becomes a commit
-you can push to a private remote:
+you can push to a private remote. It works on a store you already have too:
+`kss init --git` on an existing store adds git (a `.gitignore`, the pre-commit
+check and a first commit of what is there) and leaves its key and files alone.
+It needs no passphrase.
 
 ```bash
 kss git remote add origin git@github.com:<you>/<private-store-repo>.git
