@@ -207,10 +207,26 @@ fn init(root: &Path, with_git: bool) -> Done {
     let mut lines = Vec::new();
     let key_path = crypto::identity_path()?;
     if root.join(RECIPIENT_FILE).exists() {
-        return Err(format!(
-            "{} is already a kss store; nothing to do",
-            root.display()
+        // An existing store: the only thing left to add is git. Its key and
+        // files are not touched, and no passphrase is needed.
+        let store = Store::open(root)?;
+        if !with_git {
+            return Err(format!(
+                "{} is already a kss store; nothing to do (`kss init --git` puts it under git)",
+                root.display()
+            ));
+        }
+        if git::is_repo(&store.root) {
+            return Err(format!(
+                "{} is already a kss store inside a git repository; nothing to do",
+                root.display()
+            ));
+        }
+        lines.push(format!(
+            "{} is already a kss store: its key and files are untouched",
+            store.root.display()
         ));
+        return put_under_git(&store, lines);
     }
     if key_path.exists() {
         return Err(format!(
@@ -255,26 +271,31 @@ fn init(root: &Path, with_git: bool) -> Done {
             .to_string(),
     );
     if with_git && !git::is_repo(&store.root) {
-        git::init(&store.root)?;
-        let ignore = store.root.join(".gitignore");
-        if !ignore.exists() {
-            write_atomic(&ignore, git::GITIGNORE.as_bytes(), 0o644)?;
-        }
-        git::install_hook(&store.root)?;
-        lines.push(
-            "git repository created (its pre-commit hook runs `kss check`). The key file is \
-             not in it, so the repository alone opens nothing"
-                .to_string(),
-        );
-        return committed(
-            &store,
-            &[Path::new(".gitignore"), Path::new(RECIPIENT_FILE)],
-            "add: kss store",
-            lines,
-        );
+        return put_under_git(&store, lines);
     }
     lines.push("next: `kss unlock`, then `kss add`, `kss edit` or `kss import`".to_string());
     Ok(lines)
+}
+
+/// Makes the store a git repository: `git init`, the `.gitignore` that lets
+/// only encrypted files through, the pre-commit check, and a first commit of
+/// the store as it is now.
+fn put_under_git(store: &Store, mut lines: Vec<String>) -> Done {
+    git::init(&store.root)?;
+    let ignore = store.root.join(".gitignore");
+    if !ignore.exists() {
+        write_atomic(&ignore, git::GITIGNORE.as_bytes(), 0o644)?;
+    }
+    git::install_hook(&store.root)?;
+    lines.push(
+        "git repository created (its pre-commit hook runs `kss check`). The key file is \
+         not in it, so the repository alone opens nothing"
+            .to_string(),
+    );
+    let files = store.encrypted()?;
+    let mut paths: Vec<&Path> = vec![Path::new(".gitignore"), Path::new(RECIPIENT_FILE)];
+    paths.extend(files.iter().map(PathBuf::as_path));
+    committed(store, &paths, "add: kss store", lines)
 }
 
 fn ls(store: &Store) -> Done {
@@ -500,4 +521,74 @@ fn passwd() -> Done {
         "back up the key file again: copies made before now still open with the old passphrase"
             .to_string(),
     ])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A finished store with one secret, as `kss init` and `kss add` leave it.
+    fn existing_store() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        let (_, public) = crypto::new_key(age::secrecy::SecretString::from(
+            "correct horse".to_string(),
+        ))
+        .unwrap();
+        write_atomic(
+            &dir.path().join(RECIPIENT_FILE),
+            format!("{public}\n").as_bytes(),
+            0o644,
+        )
+        .unwrap();
+        let recipient = recipient(dir.path()).unwrap();
+        write_atomic(
+            &dir.path().join("logins/github.age"),
+            &encrypt(b"pw: one\n", &recipient).unwrap(),
+            0o644,
+        )
+        .unwrap();
+        dir
+    }
+
+    #[test]
+    fn init_git_puts_an_existing_store_under_git_without_touching_it() {
+        // One test, because it sets process-wide environment variables: git
+        // must not read this machine's config (signing keys, hooks).
+        for (k, v) in [
+            ("GIT_CONFIG_GLOBAL", "/dev/null"),
+            ("GIT_CONFIG_SYSTEM", "/dev/null"),
+            ("GIT_AUTHOR_NAME", "test"),
+            ("GIT_AUTHOR_EMAIL", "test@example.com"),
+            ("GIT_COMMITTER_NAME", "test"),
+            ("GIT_COMMITTER_EMAIL", "test@example.com"),
+        ] {
+            std::env::set_var(k, v);
+        }
+        std::env::remove_var("KSS_NO_COMMIT");
+        let dir = existing_store();
+        let before = std::fs::read(dir.path().join("logins/github.age")).unwrap();
+
+        // Without --git there is nothing to do.
+        assert!(init(dir.path(), false)
+            .unwrap_err()
+            .contains("already a kss store"));
+        assert!(!dir.path().join(".git").exists());
+
+        let lines = init(dir.path(), true).unwrap();
+        assert!(lines.iter().any(|l| l.contains("untouched")), "{lines:?}");
+        let tracked = git::tracked(dir.path()).unwrap();
+        assert_eq!(
+            tracked,
+            vec![".gitignore", ".kss/recipient", "logins/github.age"]
+        );
+        assert!(dir.path().join(".git/hooks/pre-commit").is_file());
+        assert_eq!(
+            std::fs::read(dir.path().join("logins/github.age")).unwrap(),
+            before
+        );
+
+        // And once it is under git, doing it again is refused.
+        let again = init(dir.path(), true).unwrap_err();
+        assert!(again.contains("inside a git repository"), "{again}");
+    }
 }
