@@ -168,6 +168,62 @@ remote.
 age-encrypted, including a plain file renamed to `.age`. It also warns about
 stray plaintext. `kss init --git` installs it as the store's pre-commit hook.
 
+## Use on more than one machine
+
+Use one store and one key on every machine. All of them hold a copy of the
+same key file, so this is still a single key: there are no extra recipients to
+manage.
+
+**On the first machine**, create the store with git and push it to a private
+remote:
+
+```bash
+kss init --git
+kss git remote add origin git@github.com:<you>/<private-store-repo>.git
+kss git push -u origin main
+```
+
+Then back up the key file (`~/.config/keepsecretssafe/identity`) in your
+password manager, as `kss init` told you to.
+
+**On each other machine:**
+
+```bash
+cargo install --path .                    # or download a release binary
+git clone git@github.com:<you>/<private-store-repo>.git ~/.local/share/keepsecretssafe
+mkdir -p ~/.config/keepsecretssafe
+# put the key file from your password manager at:
+#   ~/.config/keepsecretssafe/identity    (mode 0600)
+kss unlock                                # asks for the passphrase
+kss ls
+```
+
+Check that the copy works by running `kss show` on the new machine before you
+rely on it.
+
+**Keeping them in step.** Every change is a commit, and nothing is pushed
+for you:
+
+```bash
+kss git pull          # before you start
+# ... kss add, kss edit ...
+kss git push          # when you finish
+```
+
+The store's pre-commit check lives in `.git/hooks`, which git does not clone,
+so on the other machines run `kss check` yourself before you push.
+
+Two machines that add different files merge without trouble. If two edit the
+same secret before syncing, git cannot merge the encrypted files, so you keep
+one version and redo the other change by hand.
+
+**A lost or stolen machine.** The key file on it is locked with your
+passphrase, and the repository holds nothing that opens without the key file.
+To be careful, run `kss passwd` on a machine you trust and copy the new key
+file to your other machines and your password manager. This does not
+re-encrypt the files, so copies of the old key file still open them with the
+old passphrase.
+
 ## This repository
 
 - `src/`: the `kss` source. No secrets live here.
