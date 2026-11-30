@@ -28,17 +28,60 @@ fn with_ext(path: &Path) -> PathBuf {
     PathBuf::from(name)
 }
 
-/// The store directory: `--store` / `KSS_STORE` (passed in), else
-/// `$XDG_DATA_HOME/keepsecretssafe`, else `~/.local/share/keepsecretssafe`.
-pub fn default_root(given: Option<&Path>) -> Result<PathBuf, String> {
-    if let Some(dir) = given {
-        return Ok(dir.to_path_buf());
-    }
+/// Where named stores live, under the data directory.
+const NAMED_STORES: &str = "keepsecretssafe-stores";
+
+/// `$XDG_DATA_HOME`, else `~/.local/share`.
+fn data_dir() -> Result<PathBuf, String> {
     if let Some(data) = std::env::var_os("XDG_DATA_HOME").filter(|d| !d.is_empty()) {
-        return Ok(PathBuf::from(data).join("keepsecretssafe"));
+        return Ok(PathBuf::from(data));
     }
-    let home = std::env::var_os("HOME").ok_or("HOME is not set; pass --store")?;
-    Ok(PathBuf::from(home).join(".local/share/keepsecretssafe"))
+    let home = std::env::var_os("HOME").ok_or("HOME is not set; give --store a full path")?;
+    Ok(PathBuf::from(home).join(".local/share"))
+}
+
+/// The store directory. With no `--store` / `KSS_STORE` it is
+/// `$XDG_DATA_HOME/keepsecretssafe`, else `~/.local/share/keepsecretssafe`.
+/// Otherwise `given` is one of:
+///
+/// - a store name, such as `OberiWorks`: the store is
+///   `<data dir>/keepsecretssafe-stores/OberiWorks`;
+/// - a full path (`/mnt/usb/secrets`, or `~/secrets`).
+///
+/// A relative path such as `secrets` or `./secrets/x` is refused, never taken
+/// from the current folder: a store left in whatever folder you happened to be
+/// in is easy to forget about and easy to delete by accident.
+pub fn default_root(given: Option<&Path>) -> Result<PathBuf, String> {
+    let Some(given) = given else {
+        return Ok(data_dir()?.join("keepsecretssafe"));
+    };
+    let text = given.to_string_lossy();
+    if text == "~" || text.starts_with("~/") {
+        let home = std::env::var_os("HOME").ok_or("HOME is not set; give --store a full path")?;
+        return Ok(PathBuf::from(home).join(text.trim_start_matches('~').trim_start_matches('/')));
+    }
+    if given.is_absolute() {
+        return if given
+            .components()
+            .any(|c| matches!(c, Component::ParentDir))
+        {
+            Err(format!("{text}: '..' is not allowed in a store path"))
+        } else {
+            Ok(given.to_path_buf())
+        };
+    }
+    let mut parts = given.components();
+    match (parts.next(), parts.next()) {
+        (Some(Component::Normal(name)), None) if !name.to_string_lossy().starts_with('.') => {
+            Ok(data_dir()?.join(NAMED_STORES).join(name))
+        }
+        _ => Err(format!(
+            "--store {text}: not a store name or a full path. A relative path would put the store \
+             in the current folder, so it is refused. Use a name with no slashes (it is kept in {}) \
+             or a full path",
+            data_dir()?.join(NAMED_STORES).display()
+        )),
+    }
 }
 
 impl Store {
@@ -335,6 +378,42 @@ mod tests {
         }
         assert_eq!(store.resolve(Path::new("missing")).unwrap(), None);
         assert_eq!(store.name(&want), "aws/root.txt");
+    }
+
+    #[test]
+    fn a_store_is_a_name_or_a_full_path_never_the_current_folder() {
+        // One test, because it sets a process-wide environment variable.
+        std::env::set_var("XDG_DATA_HOME", "/data");
+        let root = |s: &str| default_root(Some(Path::new(s)));
+        assert_eq!(
+            default_root(None).unwrap(),
+            PathBuf::from("/data/keepsecretssafe")
+        );
+        assert_eq!(
+            root("OberiWorks").unwrap(),
+            PathBuf::from("/data/keepsecretssafe-stores/OberiWorks")
+        );
+        assert_eq!(
+            root("/mnt/usb/secrets").unwrap(),
+            PathBuf::from("/mnt/usb/secrets")
+        );
+        for refused in [
+            "secrets/work",
+            "./secrets",
+            "../secrets",
+            ".hidden",
+            ".",
+            "..",
+            "/a/../b",
+            "",
+        ] {
+            assert!(root(refused).is_err(), "{refused:?} should be refused");
+        }
+        let home = std::env::var("HOME").unwrap();
+        assert_eq!(
+            root("~/secrets").unwrap(),
+            PathBuf::from(home).join("secrets")
+        );
     }
 
     #[test]
