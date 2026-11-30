@@ -82,11 +82,27 @@ pub fn check_new_passphrase(passphrase: &SecretString) -> Result<(), String> {
     Ok(())
 }
 
+/// The scrypt cost the key file is sealed at: N = 2^18, about 256 MiB and a
+/// fraction of a second. It is fixed on purpose. age's own default measures
+/// this machine's speed each time and, on opening, refuses anything above
+/// that fresh measurement plus 4. The two measurements differ run to run
+/// (a process that has just started is slow at first), so the key file kss
+/// had just made could be refused as "excessive" on the next run, or on a
+/// slower machine.
+const WORK_FACTOR: u8 = 18;
+/// The most the key file may cost to open: N = 2^20, about 1 GiB. Well above
+/// `WORK_FACTOR`, so a key file made with a bigger cost (by `age -p` on a fast
+/// machine, say) still opens, and well below what would hurt a machine.
+const MAX_WORK_FACTOR: u8 = 20;
+
 /// Encrypts `plain` with a passphrase (scrypt), armored: the same format
 /// as `age -p -a`.
 pub fn encrypt_with_passphrase(plain: &[u8], passphrase: SecretString) -> Result<Vec<u8>, String> {
     use age::armor::{ArmoredWriter, Format};
-    let encryptor = age::Encryptor::with_user_passphrase(passphrase);
+    let mut recipient = age::scrypt::Recipient::new(passphrase);
+    recipient.set_work_factor(WORK_FACTOR);
+    let encryptor = age::Encryptor::with_recipients(std::iter::once(&recipient as &dyn Recipient))
+        .map_err(|e| e.to_string())?;
     let mut out = Vec::new();
     let armored =
         ArmoredWriter::wrap_output(&mut out, Format::AsciiArmor).map_err(|e| e.to_string())?;
@@ -104,7 +120,8 @@ pub fn decrypt_with_passphrase(
     ciphertext: &[u8],
     passphrase: SecretString,
 ) -> Result<Plain, String> {
-    let identity = age::scrypt::Identity::new(passphrase);
+    let mut identity = age::scrypt::Identity::new(passphrase);
+    identity.set_max_work_factor(MAX_WORK_FACTOR);
     let reader = age::armor::ArmoredReader::new(ciphertext);
     let decryptor = age::Decryptor::new(reader).map_err(|e| e.to_string())?;
     let mut stream = decryptor
@@ -261,6 +278,44 @@ mod tests {
         let ids = parse_key(&text).unwrap();
         assert_eq!(ids.len(), 1);
         assert_eq!(ids[0].to_public().to_string(), public);
+    }
+
+    #[test]
+    fn the_key_file_is_sealed_at_a_fixed_cost_not_a_measured_one() {
+        // age's default times this machine, which varies from run to run; the
+        // age header of the file says what was picked: `-> scrypt SALT LOG_N`.
+        let (file, _) = new_key(secret("correct horse")).unwrap();
+        let mut binary = Vec::new();
+        age::armor::ArmoredReader::new(&file[..])
+            .read_to_end(&mut binary)
+            .unwrap();
+        let header = String::from_utf8_lossy(&binary[..binary.len().min(200)]).into_owned();
+        let cost: u8 = header
+            .lines()
+            .find(|l| l.starts_with("-> scrypt "))
+            .and_then(|l| l.split_whitespace().last())
+            .and_then(|n| n.parse().ok())
+            .unwrap_or_else(|| panic!("no scrypt stanza in {header:?}"));
+        assert_eq!(cost, WORK_FACTOR);
+    }
+
+    #[test]
+    fn a_key_file_sealed_at_a_higher_cost_still_opens() {
+        // A key file made by an older kss (age picked 19 on one machine), or by
+        // `age -p` on a faster one, must still open: up to MAX_WORK_FACTOR.
+        let mut recipient = age::scrypt::Recipient::new(secret("correct horse"));
+        recipient.set_work_factor(19);
+        let encryptor =
+            age::Encryptor::with_recipients(std::iter::once(&recipient as &dyn Recipient)).unwrap();
+        let mut sealed = Vec::new();
+        let armored =
+            age::armor::ArmoredWriter::wrap_output(&mut sealed, age::armor::Format::AsciiArmor)
+                .unwrap();
+        let mut writer = encryptor.wrap_output(armored).unwrap();
+        writer.write_all(b"AGE-SECRET-KEY-1TEST\n").unwrap();
+        writer.finish().and_then(|a| a.finish()).unwrap();
+        let opened = open_key(&sealed, secret("correct horse")).unwrap();
+        assert_eq!(opened.as_str(), "AGE-SECRET-KEY-1TEST\n");
     }
 
     #[test]
