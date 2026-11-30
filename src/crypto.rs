@@ -187,7 +187,7 @@ impl Recipients {
         if self.fallback {
             eprintln!(
                 "kss: warning: no {RECIPIENTS} in the store, so this is encrypted to {} only. \
-                 Lose it and the file is gone; add a backup key (see `kss init --help`).",
+                 Lose it and the file is gone, so keep a copy of the identity file somewhere safe.",
                 self.source
             );
         }

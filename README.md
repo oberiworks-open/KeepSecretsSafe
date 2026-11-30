@@ -45,9 +45,10 @@ Bitwarden. Then test that the copy restores before you rely on it.
 at the root of the store, one age or SSH public key per line. A `.kss-recipients`
 in a subdirectory overrides the root one for that subdirectory.
 
-A single key works if a copy of it is kept somewhere safe. Alternatively,
-list a second backup key (made with `kss keygen`, kept offline) so either
-key can open the store.
+One key is enough: keep a copy of it somewhere safe, as above. A second
+backup recipient is not recommended, because every extra key is another
+thing that can leak. You can still list one on purpose, for example to share
+a subdirectory with someone else.
 
 ## Unlock and auto-lock
 
