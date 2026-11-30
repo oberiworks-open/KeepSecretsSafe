@@ -16,7 +16,9 @@ age = { version = "0.12", features = ["ssh", "armor", "cli-common", "plugin"] }
 clap = { version = "4.5.4", features = ["cargo", "derive", "env"] }
 ctrlc = "3"
 libc = "0.2"
+rpassword = "7"
 tempfile = "3"
+zbus = "5"
 zeroize = "1"
 
 # scrypt (passphrase-protected keys) is unbearably slow unoptimised; keep

@@ -1,15 +1,16 @@
-//! kss (KeepSecretsSafe): files kept age-encrypted in a local store, optionally
-//! backed by git.
+//! kss (KeepSecretsSafe): secrets, codes and notes kept age-encrypted in one
+//! local store, opened with a passphrase and locked again after a while.
 
 mod agent;
 mod crypto;
 mod edit;
 mod git;
 mod import;
+mod lockwatch;
 mod store;
 
 use clap::{Parser, Subcommand};
-use crypto::{encrypt, recipients_for, Identities, RECIPIENTS};
+use crypto::{encrypt, recipient, Opener, RECIPIENT_FILE};
 use std::io::{IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -17,7 +18,7 @@ use store::{default_root, read, write_atomic, Store};
 use zeroize::Zeroizing;
 
 #[derive(Parser, Debug)]
-#[command(name = "kss", version = env!("KSS_BUILD_VERSION"), about = "KeepSecretsSafe: files kept age-encrypted in a local store, optionally backed by git")]
+#[command(name = "kss", version = env!("KSS_BUILD_VERSION"), about = "KeepSecretsSafe: secrets kept in one encrypted store, opened with a passphrase")]
 struct Cli {
     /// The store directory [default: $XDG_DATA_HOME/keepsecretssafe, else ~/.local/share/keepsecretssafe]
     #[arg(long, global = true, env = "KSS_STORE")]
@@ -29,12 +30,9 @@ struct Cli {
 
 #[derive(Subcommand, Debug)]
 enum Commands {
-    /// Create a store, with a .kss-recipients listing your own public key
-    /// and any --recipient you give
+    /// Create the store. Asks you to choose a passphrase: you need it to
+    /// open the store, and there is no way to recover it if you forget it
     Init {
-        /// Also encrypt to this public key (age1… or ssh-ed25519 …); repeatable
-        #[arg(long = "recipient", short = 'r')]
-        recipients: Vec<String>,
         /// Back the store with git: every change becomes a commit
         #[arg(long)]
         git: bool,
@@ -83,21 +81,12 @@ enum Commands {
         #[arg(long)]
         force: bool,
     },
-    /// Re-encrypt files to the current .kss-recipients (all when none named)
-    Rekey { names: Vec<PathBuf> },
     /// Fail if git tracks anything in the store that is not age-encrypted
     /// (for a pre-commit hook)
     Check,
-    /// Write a new age identity to OUTPUT and print its public key
-    Keygen {
-        output: PathBuf,
-        /// Protect the key with a passphrase (asked for twice): opening the
-        /// store then needs the key file and the passphrase
-        #[arg(long)]
-        passphrase: bool,
-    },
-    /// Unlock: ask for the passphrase once and keep the key in a background
-    /// agent until it locks (a fixed time after unlocking, not after last use)
+    /// Unlock: ask for the passphrase once and keep the store open in a
+    /// background agent. It locks again after 15 minutes (counted from now,
+    /// not from last use), when the screen locks, and on sleep or shutdown
     Unlock {
         /// How long until it locks: 90s, 15m, 1h [default: KSS_LOCK_AFTER,
         /// else lock_after in ~/.config/keepsecretssafe/config.toml, else 15m]
@@ -113,12 +102,8 @@ enum Commands {
         #[arg(long)]
         lock_at: u64,
     },
-    /// Add, change or remove the passphrase on your identity file
-    Passwd {
-        /// Remove the passphrase instead
-        #[arg(long)]
-        remove: bool,
-    },
+    /// Change the store's passphrase
+    Passwd,
     /// Run git in the store: `kss git push`, `kss git log`
     #[command(disable_help_flag = true)]
     Git {
@@ -134,9 +119,8 @@ fn main() -> ExitCode {
         Err(e) => return fail(e),
     };
     let result = match cli.command {
-        Commands::Init { recipients, git } => init(&root, &recipients, git),
-        Commands::Keygen { output, passphrase } => keygen(&output, passphrase),
-        Commands::Passwd { remove } => passwd(remove),
+        Commands::Init { git } => init(&root, git),
+        Commands::Passwd => passwd(),
         Commands::Unlock { timeout } => agent::unlock(timeout.as_deref()),
         Commands::Lock => agent::lock(),
         Commands::Status => agent::status(),
@@ -174,12 +158,10 @@ fn main() -> ExitCode {
                         force,
                     },
                 ),
-                Commands::Rekey { names } => rekey(&store, &names),
                 Commands::Check => check(&store),
                 Commands::Git { args } => return git::passthrough(&store.root, &args),
                 Commands::Init { .. }
-                | Commands::Keygen { .. }
-                | Commands::Passwd { .. }
+                | Commands::Passwd
                 | Commands::Unlock { .. }
                 | Commands::Lock
                 | Commands::Status
@@ -215,47 +197,58 @@ fn committed(store: &Store, paths: &[&Path], message: &str, mut lines: Vec<Strin
     Ok(lines)
 }
 
-fn init(root: &Path, recipients: &[String], with_git: bool) -> Done {
+fn init(root: &Path, with_git: bool) -> Done {
     use std::os::unix::fs::DirBuilderExt;
     let mut lines = Vec::new();
+    let key_path = crypto::identity_path()?;
+    if root.join(RECIPIENT_FILE).exists() {
+        return Err(format!(
+            "{} is already a kss store; nothing to do",
+            root.display()
+        ));
+    }
+    if key_path.exists() {
+        return Err(format!(
+            "a key already exists at {}. A new store needs a new key, and replacing this one \
+             would lock you out of any store it made: move it aside first, or set KSS_IDENTITY \
+             to a different file",
+            key_path.display()
+        ));
+    }
+    // Ask first, so a mistyped passphrase leaves nothing behind.
+    eprintln!(
+        "kss: choose a passphrase. You need it, and the key file kss makes, to open the store. \
+         There is no way to recover a forgotten passphrase."
+    );
+    let passphrase = crypto::ask_new_passphrase("Passphrase")?;
+    let (key, public) = crypto::new_key(passphrase)?;
     std::fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
-        .create(root)
+        .create(root.join(crypto::META_DIR))
         .map_err(|e| format!("{}: {e}", root.display()))?;
     let store = Store::open(root)?;
-    let file = store.root.join(RECIPIENTS);
-    if file.exists() {
-        if !recipients.is_empty() {
-            return Err(format!(
-                "{} already exists; add the keys to it, then run `kss rekey`",
-                file.display()
-            ));
-        }
-        lines.push(format!("{} already exists; left as it is", file.display()));
-    } else {
-        crypto::check_recipients(recipients)?;
-        let mut text = String::from(
-            "# Who files in this store are encrypted to: age or SSH public keys,\n\
-             # one per line. A .kss-recipients in a subdirectory overrides this\n\
-             # one for that subdirectory. After changing it, run `kss rekey`.\n",
-        );
-        text.push_str(&crypto::own_public_key()?);
-        text.push('\n');
-        for key in recipients {
-            text.push_str(key.trim());
-            text.push('\n');
-        }
-        write_atomic(&file, text.as_bytes(), 0o644)?;
-        lines.push(format!("wrote {}", file.display()));
-        if recipients.is_empty() {
-            lines.push(
-                "only your own key is listed: keep a copy of your identity file \
-                 somewhere safe (e.g. Bitwarden)"
-                    .to_string(),
-            );
-        }
+    if let Some(dir) = key_path.parent().filter(|d| !d.as_os_str().is_empty()) {
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(dir)
+            .map_err(|e| format!("{}: {e}", dir.display()))?;
     }
+    write_atomic(&key_path, &key, 0o600)?;
+    write_atomic(
+        &store.root.join(RECIPIENT_FILE),
+        format!("{public}\n").as_bytes(),
+        0o644,
+    )?;
+    lines.push(format!("store ready at {}", store.root.display()));
+    lines.push(format!("key file: {}", key_path.display()));
+    lines.push(
+        "back up the key file now (a password manager is a good place): without it the store \
+         cannot be opened, even with the passphrase. A copy of the key file is safe to keep: \
+         it is locked with your passphrase"
+            .to_string(),
+    );
     if with_git && !git::is_repo(&store.root) {
         git::init(&store.root)?;
         let ignore = store.root.join(".gitignore");
@@ -263,18 +256,19 @@ fn init(root: &Path, recipients: &[String], with_git: bool) -> Done {
             write_atomic(&ignore, git::GITIGNORE.as_bytes(), 0o644)?;
         }
         git::install_hook(&store.root)?;
-        lines.push(format!(
-            "git repository created in {} (its pre-commit hook runs `kss check`)",
-            store.root.display()
-        ));
+        lines.push(
+            "git repository created (its pre-commit hook runs `kss check`). The key file is \
+             not in it, so the repository alone opens nothing"
+                .to_string(),
+        );
         return committed(
             &store,
-            &[Path::new(".gitignore"), Path::new(RECIPIENTS)],
+            &[Path::new(".gitignore"), Path::new(RECIPIENT_FILE)],
             "add: kss store",
             lines,
         );
     }
-    lines.push(format!("store ready at {}", store.root.display()));
+    lines.push("next: `kss unlock`, then `kss add`, `kss edit` or `kss import`".to_string());
     Ok(lines)
 }
 
@@ -288,7 +282,7 @@ fn ls(store: &Store) -> Done {
 
 fn show(store: &Store, name: &Path) -> Done {
     let path = store.existing(name)?;
-    let plain = Identities::load()?
+    let plain = Opener::load()?
         .decrypt(&read(&path)?)
         .map_err(|e| format!("{}: cannot decrypt: {e}", store.name(&path)))?;
     let mut out = std::io::stdout().lock();
@@ -362,19 +356,15 @@ fn add(store: &Store, source: &Path, name: Option<&Path>, remove: bool, force: b
             store.name(&dest)
         ));
     }
-    let dir = dest.parent().unwrap_or(&store.root);
-    let recipients = recipients_for(dir, &store.root)?;
-    recipients.warn_if_fallback();
-    write_atomic(&dest, &encrypt(&plain, &recipients.list)?, 0o644)?;
+    write_atomic(&dest, &encrypt(&plain, &recipient(&store.root)?)?, 0o644)?;
     let mut lines = vec![format!(
-        "encrypted {} -> {} (for {})",
+        "encrypted {} -> {}",
         if stdin {
             "stdin".to_string()
         } else {
             source.display().to_string()
         },
-        store.name(&dest),
-        recipients.source
+        store.name(&dest)
     )];
     if remove && !stdin {
         std::fs::remove_file(source).map_err(|e| format!("{}: {e}", source.display()))?;
@@ -427,39 +417,6 @@ fn import(store: &Store, args: &import::ImportArgs) -> Done {
     )
 }
 
-fn rekey(store: &Store, names: &[PathBuf]) -> Done {
-    let files = if names.is_empty() {
-        store.encrypted()?
-    } else {
-        names
-            .iter()
-            .map(|n| store.existing(n))
-            .collect::<Result<Vec<_>, _>>()?
-    };
-    if files.is_empty() {
-        return Ok(vec!["nothing to rekey".to_string()]);
-    }
-    let identities = Identities::load()?;
-    for path in &files {
-        let plain = identities
-            .decrypt(&read(path)?)
-            .map_err(|e| format!("{}: cannot decrypt: {e}", store.name(path)))?;
-        let dir = path.parent().unwrap_or(&store.root);
-        let recipients = recipients_for(dir, &store.root)?;
-        recipients.warn_if_fallback();
-        write_atomic(path, &encrypt(&plain, &recipients.list)?, 0o644)?;
-    }
-    let count = files.len();
-    let s = if count == 1 { "" } else { "s" };
-    let paths: Vec<&Path> = files.iter().map(PathBuf::as_path).collect();
-    committed(
-        store,
-        &paths,
-        &format!("update: rekey {count} file{s}"),
-        vec![format!("re-encrypted {count} file{s}")],
-    )
-}
-
 fn check(store: &Store) -> Done {
     if !git::is_repo(&store.root) {
         return Err(format!(
@@ -472,10 +429,7 @@ fn check(store: &Store) -> Done {
     for name in git::tracked(&store.root)? {
         let file = Path::new(&name);
         let base = file.file_name().map(|n| n.to_string_lossy().into_owned());
-        if matches!(
-            base.as_deref(),
-            Some(".gitkeep" | ".gitignore" | RECIPIENTS)
-        ) {
+        if matches!(base.as_deref(), Some(".gitkeep" | ".gitignore")) || name == RECIPIENT_FILE {
             continue;
         }
         if !store::is_age_name(file) {
@@ -499,69 +453,19 @@ fn check(store: &Store) -> Done {
     }
 }
 
-fn keygen(output: &Path, passphrase: bool) -> Done {
-    use std::os::unix::fs::OpenOptionsExt;
-    if output.exists() {
-        return Err(format!("{}: already exists", output.display()));
-    }
-    let (text, public) = crypto::generate();
-    let bytes: Zeroizing<Vec<u8>> = if passphrase {
-        let pass = crypto::ask_passphrase(
-            &format!("Choose a passphrase for {}", output.display()),
-            true,
-        )?;
-        Zeroizing::new(crypto::encrypt_with_passphrase(text.as_bytes(), pass)?)
-    } else {
-        Zeroizing::new(text.as_bytes().to_vec())
-    };
-    if let Some(dir) = output.parent().filter(|d| !d.as_os_str().is_empty()) {
-        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    }
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(output)
-        .map_err(|e| format!("{}: {e}", output.display()))?;
-    file.write_all(&bytes)
-        .and_then(|_| file.sync_all())
-        .map_err(|e| format!("{}: {e}", output.display()))?;
-    println!("{public}");
-    let protected = if passphrase {
-        ", passphrase-protected"
-    } else {
-        ""
-    };
-    Ok(vec![format!(
-        "wrote {}{protected} (keep a copy somewhere safe; the line above is its public key)",
-        output.display()
-    )])
-}
-
-fn passwd(remove: bool) -> Done {
-    let path = crypto::identity_path()?;
-    let bytes = Zeroizing::new(read(&path)?);
-    let protected = crypto::is_age(&bytes);
-    if remove && !protected {
-        return Ok(vec![format!("{} has no passphrase", path.display())]);
-    }
-    let text = crypto::read_identity_text(&path)?;
-    if !crypto::is_age_identity(&text) {
-        return Err(format!(
-            "{} is not a kss/age key (for an SSH key use `ssh-keygen -p`)",
-            path.display()
-        ));
-    }
-    let new: Zeroizing<Vec<u8>> = if remove {
-        Zeroizing::new(text.as_bytes().to_vec())
-    } else {
-        let pass = crypto::ask_passphrase(&format!("New passphrase for {}", path.display()), true)?;
-        Zeroizing::new(crypto::encrypt_with_passphrase(text.as_bytes(), pass)?)
-    };
-    write_atomic(&path, &new, 0o600)?;
-    Ok(vec![match (remove, protected) {
-        (true, _) => format!("removed the passphrase from {}", path.display()),
-        (false, true) => format!("changed the passphrase on {}", path.display()),
-        (false, false) => format!("added a passphrase to {}", path.display()),
-    }])
+fn passwd() -> Done {
+    let file = crypto::identity_path()?;
+    let bytes = Zeroizing::new(read(&file)?);
+    let text = crypto::open_key(&bytes, crypto::ask_passphrase("Current passphrase")?)?;
+    let new = crypto::ask_new_passphrase("New passphrase")?;
+    write_atomic(
+        &file,
+        &crypto::encrypt_with_passphrase(text.as_bytes(), new)?,
+        0o600,
+    )?;
+    Ok(vec![
+        format!("changed the passphrase on {}", file.display()),
+        "back up the key file again: copies made before now still open with the old passphrase"
+            .to_string(),
+    ])
 }

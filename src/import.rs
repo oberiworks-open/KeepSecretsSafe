@@ -5,7 +5,7 @@
 //! prompts for its password on the terminal. The export is held in memory
 //! only (`Zeroizing`) and never written to disk.
 
-use crate::crypto::{encrypt, recipients_for};
+use crate::crypto::{encrypt, recipient};
 use crate::store::{write_atomic, Store};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -161,7 +161,7 @@ pub fn import(store: &Store, args: &ImportArgs) -> Result<Imported, String> {
 
     let mut written = Vec::new();
     let mut skipped = Vec::new();
-    let mut warned = false;
+    let recipient = recipient(&store.root)?;
     for row in rows {
         if row.iter().all(|f| f.trim().is_empty()) {
             continue;
@@ -185,13 +185,7 @@ pub fn import(store: &Store, args: &ImportArgs) -> Result<Imported, String> {
         }
 
         let text = entry_text(&get);
-        let dir = dest.parent().unwrap_or(&store.root);
-        let recipients = recipients_for(dir, &store.root)?;
-        if !warned {
-            recipients.warn_if_fallback();
-            warned = true;
-        }
-        write_atomic(&dest, &encrypt(text.as_bytes(), &recipients.list)?, 0o644)?;
+        write_atomic(&dest, &encrypt(text.as_bytes(), &recipient)?, 0o644)?;
         written.push(dest);
     }
     Ok(Imported { written, skipped })
