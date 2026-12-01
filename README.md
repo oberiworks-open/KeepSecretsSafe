@@ -60,30 +60,50 @@ files, so if you change it because the old one leaked, anyone holding an old
 copy of the key file and the old passphrase can still open files made before.
 Back up the key file again after changing it.
 
-## More than one store
+## Stores and secrets
+
+A **store** is a container: a folder that holds zero or more **secrets**,
+each one an encrypted file. `kss store` manages the containers and
+`kss secret` manages what is in them.
 
 ```bash
-kss init --store OberiWorks        # a second store, by name
-kss add --store OberiWorks notes.txt work/notes
-kss ls --store OberiWorks
+kss store list                      # the default store and every named store
+kss store add OberiWorks            # a new, empty store (add --git for a git repo)
+kss store rename OberiWorks work    # not the default store
+kss store delete work               # only an empty store; never the default
+
+kss secret list                     # the secrets in the default store
+kss secret add notes.txt work/notes --store OberiWorks
+kss secret show work/notes --store OberiWorks
 ```
 
-A **store name** (no slashes) is kept under
-`~/.local/share/keepsecretssafe-stores/`, so `OberiWorks` lives at
-`~/.local/share/keepsecretssafe-stores/OberiWorks`. A **full path**
-(`--store /mnt/usb/secrets`, or `~/secrets`) works too. A relative path such
-as `secrets` or `./work` is refused rather than put in whatever folder you
-are in, so stores don't end up scattered around your disk. `init` also
-refuses a folder that already has other things in it.
+`kss secret` works on the default store unless you pass `--store NAME`. The
+short forms `kss ls`, `kss show` and `kss edit` mean the same as
+`kss secret list`, `show` and `edit`.
 
-A new store reuses the key you already have: `kss init` asks for your
+- **The default store** is `~/.local/share/keepsecretssafe`. It is made by
+  `kss init`, and it can't be renamed or deleted.
+- **A named store** (no slashes in the name, and not `default`) lives in
+  `~/.local/share/keepsecretssafe-stores/NAME`. `kss store list` shows each
+  with how many secrets it holds, and whether it is under git.
+- **Deleting a store** only works when it holds no secrets. Delete or move
+  them first. It asks you to confirm, since it also removes the store's git
+  history. Pass `--yes` to skip the question in a script.
+- **A store at a full path** (`--store /mnt/usb/secrets`, or `~/secrets`)
+  works with every `kss secret` command, but `kss store` doesn't list,
+  rename or delete it. A relative path such as `secrets` or `./work` is
+  refused rather than put in whatever folder you are in, so stores don't end
+  up scattered around your disk. `kss init` and `kss store add` also refuse a
+  folder that already has other things in it.
+
+A new store reuses the key you already have: `kss store add` asks for your
 existing passphrase once, takes the public key from your key file, and makes
 nothing new. So there is one key file to back up, one passphrase, and one
 `kss unlock` opens every store. The cost is that a leaked key file and
 passphrase would open all of them.
 
-Without `--store`, commands use the default store. Set `KSS_STORE=OberiWorks`
-to make another one the default for a shell.
+Set `KSS_STORE=OberiWorks` to make another store the default for a shell.
+`kss store` ignores it, since it works on names.
 
 ## Unlock and lock
 
@@ -144,30 +164,36 @@ kss import ~/Passwords.kdbx --prefix old/keepass --key-file ~/db.keyx
 Each file holds `title:`, `username:`, `password:`, `url:` and `totp:` lines
 (only the ones that are set), followed by `notes:`. Entries already in the
 store are skipped unless you pass `--force`. Attachments aren't exported, so
-copy any across with `kss add`. KeePassXC databases import the same way.
+copy any across with `kss secret add`. KeePassXC databases import the same way.
 
 ## Use
 
 ```bash
-kss ls                            # list files
+kss ls                            # list secrets (same as kss secret list)
 kss show aws/root-mfa             # print decrypted to stdout (nothing written to disk)
 kss edit notes/servers.md         # edit in $VISUAL/$EDITOR (creates the file if new)
-kss add ~/Downloads/codes.txt backup-codes/github --remove   # encrypt a file, delete the original
-echo -n "$TOKEN" | kss add - tokens/github                   # encrypt stdin
-kss rm tokens/old                 # delete a file
-kss mv "gnome-secrets/Personal/GitHub (work)" logins/github   # rename or move a file
-kss mv gnome-secrets/Personal personal                        # or a whole folder
+kss secret add ~/Downloads/codes.txt backup-codes/github --remove   # encrypt a file, delete the original
+echo -n "$TOKEN" | kss secret add - tokens/github                   # encrypt stdin
+kss secret delete tokens/old      # asks first: it cannot be undone
+kss secret rename "gnome-secrets/Personal/GitHub (work)" logins/github   # rename or move one
+kss secret rename gnome-secrets/Personal personal                        # or a whole folder
 kss passwd                        # change the passphrase
 ```
 
 Names are paths inside the store, and the `.age` extension is optional. A
 bare file name works when it matches only one file.
 
-`kss mv` (also `kss rename`) needs no passphrase, since it only renames the
+`kss secret rename` (also `mv`) needs no passphrase, since it only renames the
 encrypted files. It never overwrites: if the new name is already taken it
-stops and changes nothing, so use `kss rm` first if you really mean to
+stops and changes nothing, so use `kss secret delete` first if you really mean to
 replace something. A folder moves with everything in it, and folders left
 empty are tidied away. In a git-backed store each rename is one commit.
+
+`kss secret delete` asks you to confirm first, and says plainly that it cannot
+be undone: there is no trash. In a store under git the encrypted file stays in
+the history, so `kss git log` can still find it, but kss won't restore it for
+you. Pass `--yes` to skip the question in a script. Without a terminal and
+without `--yes` it refuses rather than guess.
 
 `kss edit` decrypts to a file with mode 0600 under `$XDG_RUNTIME_DIR`,
 which is RAM-backed. It removes that file however the editor exits,
@@ -241,7 +267,7 @@ for you:
 
 ```bash
 kss git pull          # before you start
-# ... kss add, kss edit ...
+# ... kss secret add, kss edit ...
 kss git push          # when you finish
 ```
 
