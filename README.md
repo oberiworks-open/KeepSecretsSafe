@@ -38,13 +38,55 @@ kss show notes/servers
   8 characters, because it protects the key file.
 - **The key file**, `~/.config/keepsecretssafe/identity` (or wherever
   `KSS_IDENTITY` points). **Back it up as soon as you have run `kss init`**,
-  for example in a password manager, and check the copy restores. Without
-  it the store cannot be opened, even with the right passphrase. A copy is
-  safe to keep because it is locked with your passphrase.
+  for example in a password manager, and [check the copy
+  restores](#test-your-backup). Without it the store cannot be opened, even
+  with the right passphrase. A copy is safe to keep because it is locked with
+  your passphrase.
 
 The store is the directory `~/.local/share/keepsecretssafe/` (mode 0700).
 To use it on another machine, copy the store directory and the key file, then
 type the passphrase. For a second store, see [More than one store](#more-than-one-store).
+
+### Test your backup
+
+A backup you have not restored is a guess. Do this once after you make it, in
+a scratch folder, using a **copy** of the store and the key file **from your
+backup**, with the settings that would otherwise find your real key and your
+unlocked store switched off:
+
+```bash
+kss lock                                   # so your real unlock can't answer for the test
+mkdir -p ~/kss-restore-test && cd ~/kss-restore-test
+# save the key file from your backup here as ./identity-from-backup, then:
+chmod 600 identity-from-backup
+cp -r ~/.local/share/keepsecretssafe ./store
+(
+  export KSS_IDENTITY=$PWD/identity-from-backup
+  export XDG_RUNTIME_DIR=$(mktemp -d /tmp/kssr.XXXXXX)   # no agent from your real setup
+  export XDG_CONFIG_HOME=$PWD/nocfg                      # so the usual key file isn't found
+  kss secret show --store $PWD/store NAME | sha256sum    # asks for the passphrase
+)
+kss show NAME | sha256sum                                # the same secret from your real store
+cd ~ && rm -rf ~/kss-restore-test /tmp/kssr.*
+```
+
+Use any secret from `kss ls` for `NAME`. The two hashes match when the backup
+works, and no secret is printed. For a fuller test, repeat it on another
+computer with the store cloned from a remote.
+
+**Where to keep the key file.** It is a few lines of text, and a password
+manager can change those on the way in. A single-line field turns each line
+break into a space, for example. kss reads a key file that has lost its line
+breaks, or has Windows line endings or stray indentation, so that alone no
+longer stops a restore. Even so, prefer a place that keeps the file as it is:
+a file attachment, or a note field that keeps line breaks. To keep it in a
+one-line field, turn it into one line first and turn it back to restore:
+
+```bash
+base64 -w0 ~/.config/keepsecretssafe/identity          # keep this text
+printf '%s' 'THE TEXT' | base64 -d > ~/.config/keepsecretssafe/identity
+chmod 600 ~/.config/keepsecretssafe/identity
+```
 
 ## How it works
 
