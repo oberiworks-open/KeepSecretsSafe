@@ -152,9 +152,51 @@ pub fn new_key(passphrase: SecretString) -> Result<(Vec<u8>, String), String> {
     ))
 }
 
-/// The key's text (`AGE-SECRET-KEY-1…`) from the bytes of a `.kss/key` file.
+const ARMOR_BEGIN: &str = "-----BEGIN AGE ENCRYPTED FILE-----";
+const ARMOR_END: &str = "-----END AGE ENCRYPTED FILE-----";
+
+/// The key file with its armor laid out the way age wants it: the BEGIN line,
+/// the base64 in lines of 64, the END line, each on its own line.
+///
+/// A key file kept in a password manager often comes back with its line breaks
+/// turned into spaces (a single-line field, a paste, a clipboard tool), or with
+/// Windows line endings or stray indentation. The bytes are all still there and
+/// only the layout is lost, so this puts it back. A file that is already laid
+/// out correctly comes back byte for byte the same, and anything that is not
+/// age armor (or whose middle is not base64) is returned untouched, so age's
+/// own error is what the user sees.
+fn tidy_armor(key_file: &[u8]) -> Vec<u8> {
+    let Ok(text) = std::str::from_utf8(key_file) else {
+        return key_file.to_vec();
+    };
+    let trimmed = text.trim();
+    let Some(middle) = trimmed
+        .strip_prefix(ARMOR_BEGIN)
+        .and_then(|rest| rest.strip_suffix(ARMOR_END))
+    else {
+        return key_file.to_vec();
+    };
+    let body: String = middle.split_whitespace().collect();
+    if body.is_empty()
+        || !body
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '/' | '='))
+    {
+        return key_file.to_vec();
+    }
+    let mut out = format!("{ARMOR_BEGIN}\n");
+    for line in body.as_bytes().chunks(64) {
+        out.push_str(std::str::from_utf8(line).unwrap_or_default());
+        out.push('\n');
+    }
+    out.push_str(ARMOR_END);
+    out.push('\n');
+    out.into_bytes()
+}
+
+/// The key's text (`AGE-SECRET-KEY-1…`) from the bytes of a key file.
 pub fn open_key(key_file: &[u8], passphrase: SecretString) -> Result<Zeroizing<String>, String> {
-    let plain = decrypt_with_passphrase(key_file, passphrase)?;
+    let plain = decrypt_with_passphrase(&tidy_armor(key_file), passphrase)?;
     String::from_utf8(plain.to_vec())
         .map(Zeroizing::new)
         .map_err(|_| "the store's key is damaged".to_string())
@@ -316,6 +358,61 @@ mod tests {
         writer.finish().and_then(|a| a.finish()).unwrap();
         let opened = open_key(&sealed, secret("correct horse")).unwrap();
         assert_eq!(opened.as_str(), "AGE-SECRET-KEY-1TEST\n");
+    }
+
+    /// A key file as `new_key` writes it, and the text of its middle.
+    fn sealed() -> Vec<u8> {
+        new_key(secret("correct horse")).unwrap().0
+    }
+
+    #[test]
+    fn a_well_formed_key_file_is_left_exactly_as_it_is() {
+        let file = sealed();
+        assert_eq!(tidy_armor(&file), file);
+    }
+
+    #[test]
+    fn a_key_file_with_its_line_breaks_lost_still_opens() {
+        // What a single-line password-manager field does: every newline
+        // becomes a space, so the BEGIN line, the body and the END line run
+        // together. The file is the same size, and kss reads it all the same.
+        let file = sealed();
+        let flat = String::from_utf8(file.clone())
+            .unwrap()
+            .trim()
+            .replace('\n', " ");
+        assert_eq!(flat.lines().count(), 1);
+        assert_eq!(tidy_armor(flat.as_bytes()), file, "laid out as it began");
+        let text = open_key(flat.as_bytes(), secret("correct horse")).unwrap();
+        assert!(text.starts_with("AGE-SECRET-KEY-"));
+    }
+
+    #[test]
+    fn other_damage_to_the_layout_is_mended_too() {
+        let file = sealed();
+        let original = String::from_utf8(file.clone()).unwrap();
+        let variants = [
+            original.replace('\n', "\r\n"), // Windows line endings
+            format!("\n\n  {}  \n\n", original.replace('\n', "\n  ")), // indented, padded
+            original.replace('\n', "\n\n"), // blank lines between
+            original.replace('\n', "\t"),   // tabs
+        ];
+        for variant in variants {
+            assert_eq!(tidy_armor(variant.as_bytes()), file, "{variant:?}");
+        }
+    }
+
+    #[test]
+    fn what_is_not_age_armor_is_left_for_age_to_reject() {
+        for junk in [
+            &b"not a key at all"[..],
+            b"",
+            b"-----BEGIN AGE ENCRYPTED FILE----- !!! -----END AGE ENCRYPTED FILE-----",
+            b"\xff\xfe",
+        ] {
+            assert_eq!(tidy_armor(junk), junk);
+        }
+        assert!(open_key(b"not a key at all", secret("correct horse")).is_err());
     }
 
     #[test]
