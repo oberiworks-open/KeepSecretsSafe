@@ -29,10 +29,10 @@ fn with_ext(path: &Path) -> PathBuf {
 }
 
 /// Where named stores live, under the data directory.
-const NAMED_STORES: &str = "keepsecretssafe-stores";
+pub const NAMED_STORES: &str = "keepsecretssafe-stores";
 
 /// `$XDG_DATA_HOME`, else `~/.local/share`.
-fn data_dir() -> Result<PathBuf, String> {
+pub fn data_dir() -> Result<PathBuf, String> {
     if let Some(data) = std::env::var_os("XDG_DATA_HOME").filter(|d| !d.is_empty()) {
         return Ok(PathBuf::from(data));
     }

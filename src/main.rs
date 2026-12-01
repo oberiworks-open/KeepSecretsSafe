@@ -8,6 +8,7 @@ mod git;
 mod import;
 mod lockwatch;
 mod store;
+mod stores;
 
 use clap::{Parser, Subcommand};
 use crypto::{encrypt, recipient, Opener, RECIPIENT_FILE};
@@ -20,7 +21,8 @@ use zeroize::Zeroizing;
 #[derive(Parser, Debug)]
 #[command(name = "kss", version = env!("KSS_BUILD_VERSION"), about = "KeepSecretsSafe: secrets kept in one encrypted store, opened with a passphrase")]
 struct Cli {
-    /// The store directory [default: $XDG_DATA_HOME/keepsecretssafe, else ~/.local/share/keepsecretssafe]
+    /// The store to use [default: the default store, ~/.local/share/keepsecretssafe].
+    /// A store name (see `kss store list`) or a full path
     #[arg(long, global = true, env = "KSS_STORE")]
     store: Option<PathBuf>,
 
@@ -37,11 +39,21 @@ enum Commands {
         #[arg(long)]
         git: bool,
     },
-    /// List the encrypted files
+    /// Manage stores: list, add, rename, delete
+    Store {
+        #[command(subcommand)]
+        command: StoreCmd,
+    },
+    /// Manage the secrets in a store, the default one unless you pass --store
+    Secret {
+        #[command(subcommand)]
+        command: SecretCmd,
+    },
+    /// Short for `kss secret list`
     Ls,
-    /// Print a file decrypted to stdout (nothing is written to disk)
+    /// Short for `kss secret show`
     Show { name: PathBuf },
-    /// Edit a file in $VISUAL / $EDITOR, creating it if new; encrypted on save
+    /// Short for `kss secret edit`
     Edit {
         name: PathBuf,
         /// Allow the decrypted copy in the system temp directory when
@@ -49,24 +61,6 @@ enum Commands {
         #[arg(long)]
         tmp_ok: bool,
     },
-    /// Encrypt a plaintext file (or `-` for stdin) into the store
-    Add {
-        source: PathBuf,
-        /// Name in the store [default: the source's file name]
-        name: Option<PathBuf>,
-        /// Delete the plaintext source once it is encrypted
-        #[arg(long)]
-        remove: bool,
-        /// Replace a file already in the store
-        #[arg(long)]
-        force: bool,
-    },
-    /// Delete a file from the store
-    Rm { name: PathBuf },
-    /// Rename or move a file, or a whole folder, inside the store. Needs no
-    /// passphrase, and never overwrites: if the new name is taken it stops
-    #[command(visible_alias = "rename")]
-    Mv { from: PathBuf, to: PathBuf },
     /// Import a KeePass database (GNOME Secrets, KeePassXC): one encrypted
     /// file per entry. Needs keepassxc-cli; prompts for the database password
     Import {
@@ -116,6 +110,74 @@ enum Commands {
     },
 }
 
+#[derive(Subcommand, Debug)]
+enum StoreCmd {
+    /// List the default store and every named store, with how many secrets
+    /// each holds
+    #[command(visible_alias = "ls")]
+    List,
+    /// Create a named store. It reuses your key: asks for its passphrase once
+    Add {
+        /// The name: no slashes, and not `default`
+        name: String,
+        /// Back the store with git: every change becomes a commit
+        #[arg(long)]
+        git: bool,
+    },
+    /// Rename a named store. Never overwrites; the default store can't be renamed
+    Rename { old: String, new: String },
+    /// Delete a named store. Only an empty one can be deleted, and never the
+    /// default store
+    #[command(visible_alias = "rm")]
+    Delete {
+        name: String,
+        /// Don't ask for confirmation
+        #[arg(long, short = 'y')]
+        yes: bool,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+enum SecretCmd {
+    /// List the secrets in the store
+    #[command(visible_alias = "ls")]
+    List,
+    /// Encrypt a plaintext file (or `-` for stdin) into the store
+    Add {
+        source: PathBuf,
+        /// Name in the store [default: the source's file name]
+        name: Option<PathBuf>,
+        /// Delete the plaintext source once it is encrypted
+        #[arg(long)]
+        remove: bool,
+        /// Replace a secret already in the store
+        #[arg(long)]
+        force: bool,
+    },
+    /// Rename or move a secret, or a whole folder of them. Needs no
+    /// passphrase, and never overwrites: if the new name is taken it stops
+    #[command(visible_alias = "mv")]
+    Rename { from: PathBuf, to: PathBuf },
+    /// Delete a secret. Asks first, because it cannot be undone
+    #[command(visible_alias = "rm")]
+    Delete {
+        name: PathBuf,
+        /// Don't ask for confirmation
+        #[arg(long, short = 'y')]
+        yes: bool,
+    },
+    /// Print a secret decrypted to stdout (nothing is written to disk)
+    Show { name: PathBuf },
+    /// Edit a secret in $VISUAL / $EDITOR, creating it if new; encrypted on save
+    Edit {
+        name: PathBuf,
+        /// Allow the decrypted copy in the system temp directory when
+        /// XDG_RUNTIME_DIR is not set
+        #[arg(long)]
+        tmp_ok: bool,
+    },
+}
+
 fn main() -> ExitCode {
     let cli = Cli::parse();
     let root = match default_root(cli.store.as_deref()) {
@@ -129,24 +191,16 @@ fn main() -> ExitCode {
         Commands::Lock => agent::lock(),
         Commands::Status => agent::status(),
         Commands::Agent { lock_at } => return agent::serve(lock_at),
+        Commands::Store { command } => store_cmd(&root, command),
         command => match Store::open(&root) {
             Err(e) => Err(e),
             Ok(store) => match command {
-                Commands::Ls => ls(&store),
-                Commands::Show { name } => show(&store, &name),
+                Commands::Secret { command } => secret_cmd(&store, command),
+                Commands::Ls => secret_cmd(&store, SecretCmd::List),
+                Commands::Show { name } => secret_cmd(&store, SecretCmd::Show { name }),
                 Commands::Edit { name, tmp_ok } => {
-                    // Ctrl-C reaches the editor; kss stays alive to clean up.
-                    let _ = ctrlc::set_handler(|| {});
-                    edit(&store, &name, tmp_ok)
+                    secret_cmd(&store, SecretCmd::Edit { name, tmp_ok })
                 }
-                Commands::Add {
-                    source,
-                    name,
-                    remove,
-                    force,
-                } => add(&store, &source, name.as_deref(), remove, force),
-                Commands::Rm { name } => rm(&store, &name),
-                Commands::Mv { from, to } => mv(&store, &from, &to),
                 Commands::Import {
                     database,
                     prefix,
@@ -166,6 +220,7 @@ fn main() -> ExitCode {
                 Commands::Check => check(&store),
                 Commands::Git { args } => return git::passthrough(&store.root, &args),
                 Commands::Init { .. }
+                | Commands::Store { .. }
                 | Commands::Passwd
                 | Commands::Unlock { .. }
                 | Commands::Lock
@@ -182,6 +237,111 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Err(e) => fail(e),
+    }
+}
+
+/// Runs one `kss secret` command on `store`.
+fn secret_cmd(store: &Store, command: SecretCmd) -> Done {
+    match command {
+        SecretCmd::List => ls(store),
+        SecretCmd::Show { name } => show(store, &name),
+        SecretCmd::Edit { name, tmp_ok } => {
+            // Ctrl-C reaches the editor; kss stays alive to clean up.
+            let _ = ctrlc::set_handler(|| {});
+            edit(store, &name, tmp_ok)
+        }
+        SecretCmd::Add {
+            source,
+            name,
+            remove,
+            force,
+        } => add(store, &source, name.as_deref(), remove, force),
+        SecretCmd::Rename { from, to } => mv(store, &from, &to),
+        SecretCmd::Delete { name, yes } => rm(store, &name, yes),
+    }
+}
+
+/// Runs one `kss store` command. Stores are named here, so `--store` plays no
+/// part (and a `KSS_STORE` left in the environment is ignored).
+fn store_cmd(default_root: &Path, command: StoreCmd) -> Done {
+    let dir = stores::stores_dir()?;
+    match command {
+        StoreCmd::List => {
+            let all = stores::list(default_root, &dir)?;
+            let width = all
+                .iter()
+                .map(|s| s.name.chars().count())
+                .max()
+                .unwrap_or(4)
+                .max(4);
+            let mut out = std::io::stdout().lock();
+            let mut line = |text: String| writeln!(out, "{text}").map_err(|e| e.to_string());
+            line(format!("{:<width$}  SECRETS  GIT  PATH", "NAME"))?;
+            for s in &all {
+                let secrets = s.secrets.map_or("-".to_string(), |n| n.to_string());
+                let git = if s.git { "yes" } else { "no" };
+                line(format!(
+                    "{:<width$}  {secrets:>7}  {git:<3}  {}",
+                    s.name,
+                    s.path.display()
+                ))?;
+            }
+            if all.first().is_some_and(|d| d.secrets.is_none()) {
+                eprintln!("kss: the default store is not made yet: run `kss init`");
+            }
+            Ok(vec![])
+        }
+        StoreCmd::Add { name, git } => init(&stores::named_root(&dir, &name)?, git),
+        StoreCmd::Rename { old, new } => {
+            let (_, to) = stores::rename(&dir, &old, &new)?;
+            Ok(vec![format!(
+                "renamed store '{old}' to '{new}' ({})",
+                to.display()
+            )])
+        }
+        StoreCmd::Delete { name, yes } => {
+            let path = stores::deletable(&dir, &name)?;
+            let history = if path.join(".git").exists() {
+                " Its git history goes with it."
+            } else {
+                ""
+            };
+            confirm(
+                &format!(
+                    "Delete the empty store '{name}' ({})?{history} This cannot be undone.",
+                    path.display()
+                ),
+                yes,
+            )?;
+            stores::delete(&path)?;
+            Ok(vec![format!("deleted store '{name}'")])
+        }
+    }
+}
+
+/// Asks "[y/N]" on the terminal. Anything but `y` or `yes` cancels. With
+/// `yes` it does not ask, which is how a script goes ahead; without a
+/// terminal and without `yes` it refuses, rather than guess.
+fn confirm(question: &str, yes: bool) -> Result<(), String> {
+    if yes {
+        return Ok(());
+    }
+    if !std::io::stdin().is_terminal() {
+        return Err(
+            "this needs your confirmation and there is no terminal to ask on: pass --yes to go ahead"
+                .to_string(),
+        );
+    }
+    eprint!("kss: {question} [y/N] ");
+    let _ = std::io::stderr().flush();
+    let mut answer = String::new();
+    std::io::stdin()
+        .read_line(&mut answer)
+        .map_err(|e| format!("stdin: {e}"))?;
+    if matches!(answer.trim().to_lowercase().as_str(), "y" | "yes") {
+        Ok(())
+    } else {
+        Err("cancelled: nothing was deleted".to_string())
     }
 }
 
@@ -428,10 +588,23 @@ fn add(store: &Store, source: &Path, name: Option<&Path>, remove: bool, force: b
     committed(store, &[dest.as_path()], &message, lines)
 }
 
-fn rm(store: &Store, name: &Path) -> Done {
+fn rm(store: &Store, name: &Path, yes: bool) -> Done {
     let path = store.existing(name)?;
-    std::fs::remove_file(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     let shown = store.name(&path);
+    let after = if git::is_repo(&store.root) {
+        "kss cannot undo this: the store is under git, so an earlier version stays in its \
+         history (see `kss git log`)."
+    } else {
+        "This cannot be undone: there is no copy and no trash."
+    };
+    confirm(
+        &format!(
+            "Delete the secret '{shown}' from the store {}? {after}",
+            store.root.display()
+        ),
+        yes,
+    )?;
+    std::fs::remove_file(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     committed(
         store,
         &[path.as_path()],
