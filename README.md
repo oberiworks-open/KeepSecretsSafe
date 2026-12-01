@@ -204,22 +204,58 @@ including Ctrl-C. If `XDG_RUNTIME_DIR` isn't set, it refuses unless you pass
 
 ```bash
 kss init --git
+kss store add work --git      # the same for a named store
 ```
 
-This also makes the store a git repository, so every change becomes a commit
-you can push to a private remote. It works on a store you already have too:
-`kss init --git` on an existing store adds git (a `.gitignore`, the pre-commit
-check and a first commit of what is there) and leaves its key and files alone.
-It needs no passphrase.
+This makes the store a **local** git repository, so every change becomes a
+commit in a history on your own disk. It does **not** create a repository on
+GitHub or anywhere else, and nothing leaves your machine. A local history is
+useful by itself, but it is not a backup: if the disk is lost, the history
+goes with it.
 
-```bash
-kss git remote add origin git@github.com:<you>/<private-store-repo>.git
-kss git push -u origin main
-```
+`--git` works on a store you already have too: `kss init --git` on an
+existing store adds git (a `.gitignore`, the pre-commit check and a first
+commit of what is there) and leaves its key and files alone. It needs no
+passphrase.
+
+### Keeping a copy somewhere else (optional)
+
+To keep a copy off your machine, or to use the store on other computers, make
+a remote repository yourself and push to it. kss does not do this for you, so
+that nothing is published unless you chose to.
+
+1. **Create an empty private repository** on your git host, with no README
+   or other files, either on the website or with the `gh` tool:
+
+   ```bash
+   gh repo create <owner>/<name> --private
+   ```
+
+2. **Check that it is private.** The secrets' contents are encrypted, but
+   file names are not, so a public repository would still show the names of
+   your secrets.
+
+   ```bash
+   gh repo view <owner>/<name> --json visibility
+   ```
+
+3. **Connect the store to it and push:**
+
+   ```bash
+   kss git remote add origin git@github.com:<owner>/<name>.git
+   kss git push -u origin HEAD
+   ```
+
+   `HEAD` pushes whichever branch the store is on, so it works whether your
+   git calls the first branch `main` or `master`. For a named store, put
+   `--store NAME` before `git`: `kss --store work git push -u origin HEAD`.
+
+After that, each change is still only committed on your machine. Run
+`kss git push` when you want the remote to catch up. Nothing is pushed
+automatically.
 
 Commit messages use the simple style `add: <name>`, `update: <name>` and
-`delete: <name>`. Set `KSS_NO_COMMIT=1` to turn that off. Nothing is pushed
-automatically.
+`delete: <name>`. Set `KSS_NO_COMMIT=1` to turn that off.
 
 The key file is not in the repository, so a pushed copy of the store opens
 nothing without it. Keep your key file backup somewhere other than the git
@@ -241,7 +277,7 @@ remote:
 ```bash
 kss init --git
 kss git remote add origin git@github.com:<you>/<private-store-repo>.git
-kss git push -u origin main
+kss git push -u origin HEAD
 ```
 
 Then back up the key file (`~/.config/keepsecretssafe/identity`) in your

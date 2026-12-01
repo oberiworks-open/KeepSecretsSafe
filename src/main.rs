@@ -35,7 +35,8 @@ enum Commands {
     /// Create the store. Asks you to choose a passphrase: you need it to
     /// open the store, and there is no way to recover it if you forget it
     Init {
-        /// Back the store with git: every change becomes a commit
+        /// Back the store with git: every change becomes a commit. A local
+        /// repository only: nothing is created on a remote or pushed
         #[arg(long)]
         git: bool,
     },
@@ -120,7 +121,8 @@ enum StoreCmd {
     Add {
         /// The name: no slashes, and not `default`
         name: String,
-        /// Back the store with git: every change becomes a commit
+        /// Back the store with git: every change becomes a commit. A local
+        /// repository only: nothing is created on a remote or pushed
         #[arg(long)]
         git: bool,
     },
