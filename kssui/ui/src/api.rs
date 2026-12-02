@@ -28,8 +28,20 @@ struct Unlock<'a> {
 }
 
 #[derive(Serialize)]
-struct Show<'a> {
+struct Name<'a> {
     name: &'a str,
+}
+
+#[derive(Serialize)]
+struct Put<'a> {
+    name: &'a str,
+    text: &'a str,
+}
+
+#[derive(Serialize)]
+struct Rename<'a> {
+    from: &'a str,
+    to: &'a str,
 }
 
 pub async fn status() -> Result<Status, String> {
@@ -49,5 +61,22 @@ pub async fn list() -> Result<Vec<String>, String> {
 }
 
 pub async fn show(name: &str) -> Result<Shown, String> {
-    call("show", &Show { name }).await
+    call("show", &Name { name }).await
+}
+
+/// Each of these returns what the store said happened (git's note, say).
+pub async fn add(name: &str, text: &str) -> Result<Vec<String>, String> {
+    call("add", &Put { name, text }).await
+}
+
+pub async fn update(name: &str, text: &str) -> Result<Vec<String>, String> {
+    call("update", &Put { name, text }).await
+}
+
+pub async fn remove(name: &str) -> Result<Vec<String>, String> {
+    call("remove", &Name { name }).await
+}
+
+pub async fn rename(from: &str, to: &str) -> Result<Vec<String>, String> {
+    call("rename", &Rename { from, to }).await
 }

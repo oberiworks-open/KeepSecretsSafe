@@ -86,24 +86,54 @@ fn Locked(status: RwSignal<Status>) -> impl IntoView {
     }
 }
 
-/// The open store: its secrets, and the one chosen.
+const BTN: &str = "rounded border border-slate-300 px-3 py-1 text-sm hover:bg-slate-100 dark:border-slate-600 dark:hover:bg-slate-800 disabled:opacity-50";
+const PRIMARY: &str = "rounded bg-indigo-600 px-3 py-1 text-sm font-medium text-white hover:bg-indigo-500 disabled:opacity-50";
+const DANGER: &str = "rounded bg-red-600 px-3 py-1 text-sm font-medium text-white hover:bg-red-500 disabled:opacity-50";
+const FIELD: &str = "w-full rounded border border-slate-300 bg-white px-3 py-1.5 dark:border-slate-600 dark:bg-slate-800";
+const ERROR: &str = "text-sm text-red-600 dark:text-red-400";
+
+/// What the right-hand side shows.
+#[derive(Clone, PartialEq)]
+enum Pane {
+    Empty,
+    View(String),
+    New,
+    /// A secret's name and the text it had when editing began.
+    Edit(String, String),
+    Rename(String),
+}
+
+/// Shows what the store said happened, for a few seconds.
+fn tell(notice: RwSignal<Option<String>>, lines: Vec<String>) {
+    if lines.is_empty() {
+        return;
+    }
+    notice.set(Some(lines.join(" ")));
+    set_timeout(move || notice.set(None), Duration::from_secs(5));
+}
+
+/// The open store: its secrets, and what is being done to one.
 #[component]
 fn Open(status: RwSignal<Status>) -> impl IntoView {
     let names = RwSignal::new(Vec::<String>::new());
     let filter = RwSignal::new(String::new());
-    let chosen = RwSignal::new(None::<String>);
+    let pane = RwSignal::new(Pane::Empty);
     let problem = RwSignal::new(None::<String>);
+    let notice = RwSignal::new(None::<String>);
 
-    spawn_local(async move {
-        match api::list().await {
-            Ok(all) => names.set(all),
-            Err(e) => problem.set(Some(e)),
-        }
+    let reload = Callback::new(move |_: ()| {
+        spawn_local(async move {
+            match api::list().await {
+                Ok(all) => names.set(all),
+                Err(e) => problem.set(Some(e)),
+            }
+        })
     });
+    reload.run(());
 
     let lock_now = move |_| {
-        // Drop the secret from the page before asking to lock.
-        chosen.set(None);
+        // Drop whatever is on the page before asking to lock.
+        pane.set(Pane::Empty);
         spawn_local(async move {
             if let Ok(now) = api::lock().await {
                 status.set(now);
@@ -126,23 +156,32 @@ fn Open(status: RwSignal<Status>) -> impl IntoView {
             <span class="text-sm text-slate-500 dark:text-slate-400">
                 {move || format!("locks in {}", status.get().countdown())}
             </span>
-            <button
-                class="ml-auto rounded border border-slate-300 px-3 py-1 text-sm hover:bg-slate-100 dark:border-slate-600 dark:hover:bg-slate-800"
-                on:click=lock_now
-            >
+            {move || {
+                notice
+                    .get()
+                    .map(|n| {
+                        view! { <span class="truncate text-sm text-emerald-600 dark:text-emerald-400">{n}</span> }
+                    })
+            }}
+            <button class=format!("ml-auto {BTN}") on:click=lock_now>
                 "Lock now"
             </button>
         </header>
         <div class="flex min-h-0 flex-1">
             <nav class="flex w-72 min-h-0 flex-col gap-2 border-r border-slate-200 p-3 dark:border-slate-700">
-                <input
-                    type="search"
-                    placeholder="Search"
-                    class="rounded border border-slate-300 bg-white px-3 py-1.5 dark:border-slate-600 dark:bg-slate-800"
-                    prop:value=move || filter.get()
-                    on:input:target=move |ev| filter.set(ev.target().value())
-                />
-                {move || problem.get().map(|e| view! { <p class="text-sm text-red-600 dark:text-red-400">{e}</p> })}
+                <div class="flex gap-2">
+                    <input
+                        type="search"
+                        placeholder="Search"
+                        class=FIELD
+                        prop:value=move || filter.get()
+                        on:input:target=move |ev| filter.set(ev.target().value())
+                    />
+                    <button class=PRIMARY title="New secret" on:click=move |_| pane.set(Pane::New)>
+                        "New"
+                    </button>
+                </div>
+                {move || problem.get().map(|e| view! { <p class=ERROR>{e}</p> })}
                 <ul class="min-h-0 flex-1 overflow-y-auto">
                     <For each=shown key=|n| n.clone() let:name>
                         {
@@ -153,8 +192,11 @@ fn Open(status: RwSignal<Status>) -> impl IntoView {
                                 <li>
                                     <button
                                         class="w-full truncate rounded px-2 py-1 text-left hover:bg-slate-100 dark:hover:bg-slate-800"
-                                        class=("bg-slate-100", move || chosen.get().as_deref() == Some(current.as_str()))
-                                        on:click=move |_| chosen.set(Some(pick.clone()))
+                                        class=(
+                                            "bg-slate-100",
+                                            move || pane.get() == Pane::View(current.clone()),
+                                        )
+                                        on:click=move |_| pane.set(Pane::View(pick.clone()))
                                     >
                                         {label}
                                     </button>
@@ -165,58 +207,94 @@ fn Open(status: RwSignal<Status>) -> impl IntoView {
                 </ul>
             </nav>
             <section class="min-w-0 flex-1 overflow-y-auto p-4">
-                {move || match chosen.get() {
-                    Some(name) => view! { <Secret name status /> }.into_any(),
-                    None => {
+                {move || match pane.get() {
+                    Pane::Empty => {
                         view! {
-                            <p class="text-slate-500 dark:text-slate-400">"Choose a secret."</p>
+                            <p class="text-slate-500 dark:text-slate-400">"Choose a secret, or make a new one."</p>
                         }
                             .into_any()
                     }
+                    Pane::View(name) => view! { <Secret name pane reload notice /> }.into_any(),
+                    Pane::New => {
+                        view! { <Editor original=None pane reload notice /> }.into_any()
+                    }
+                    Pane::Edit(name, text) => {
+                        view! { <Editor original=Some((name, text)) pane reload notice /> }.into_any()
+                    }
+                    Pane::Rename(name) => view! { <RenameForm name pane reload notice /> }.into_any(),
                 }}
             </section>
         </div>
     }
 }
 
-/// One secret, hidden until asked for.
+/// One secret, hidden until asked for, with what can be done to it.
 #[component]
-fn Secret(name: String, status: RwSignal<Status>) -> impl IntoView {
+fn Secret(
+    name: String,
+    pane: RwSignal<Pane>,
+    reload: Callback<()>,
+    notice: RwSignal<Option<String>>,
+) -> impl IntoView {
+    let name = StoredValue::new(name);
     let contents = RwSignal::new(None::<Result<Shown, String>>);
     let revealed = RwSignal::new(false);
+    let confirming = RwSignal::new(false);
+    let error = RwSignal::new(None::<String>);
 
     // Fetch it only when revealed, so a secret you only looked at stays on
     // the other side of the boundary.
-    let title = name.clone();
     let reveal = move |_| {
         if revealed.get() {
             revealed.set(false);
             contents.set(None);
             return;
         }
-        let name = name.clone();
         spawn_local(async move {
-            contents.set(Some(api::show(&name).await));
+            contents.set(Some(api::show(&name.get_value()).await));
             revealed.set(true);
         });
     };
 
-    // When the store locks, forget what was shown.
-    Effect::new(move |_| {
-        if !status.get().unlocked() {
-            revealed.set(false);
-            contents.set(None);
+    // Editing needs the text, so it is only offered once the secret is shown.
+    let editable = move || matches!(contents.get(), Some(Ok(Shown::Text(_))));
+    let edit = move |_| {
+        if let Some(Ok(Shown::Text(text))) = contents.get() {
+            pane.set(Pane::Edit(name.get_value(), text));
         }
+    };
+
+    let delete = Callback::new(move |_: ()| {
+        confirming.set(false);
+        spawn_local(async move {
+            match api::remove(&name.get_value()).await {
+                Ok(lines) => {
+                    tell(notice, lines);
+                    pane.set(Pane::Empty);
+                    reload.run(());
+                }
+                Err(e) => error.set(Some(e)),
+            }
+        });
     });
 
     view! {
-        <h2 class="mb-3 break-all text-lg font-semibold">{title}</h2>
-        <button
-            class="mb-3 rounded border border-slate-300 px-3 py-1 text-sm hover:bg-slate-100 dark:border-slate-600 dark:hover:bg-slate-800"
-            on:click=reveal
-        >
-            {move || if revealed.get() { "Hide" } else { "Reveal" }}
-        </button>
+        <h2 class="mb-3 break-all text-lg font-semibold">{move || name.get_value()}</h2>
+        <div class="mb-3 flex flex-wrap gap-2">
+            <button class=BTN on:click=reveal>
+                {move || if revealed.get() { "Hide" } else { "Reveal" }}
+            </button>
+            <button class=BTN disabled=move || !editable() on:click=edit title="Reveal it first">
+                "Edit"
+            </button>
+            <button class=BTN on:click=move |_| pane.set(Pane::Rename(name.get_value()))>
+                "Rename"
+            </button>
+            <button class=BTN on:click=move |_| confirming.set(true)>
+                "Delete"
+            </button>
+        </div>
+        {move || error.get().map(|e| view! { <p class=ERROR>{e}</p> })}
         {move || {
             contents
                 .get()
@@ -232,16 +310,223 @@ fn Secret(name: String, status: RwSignal<Status>) -> impl IntoView {
                     Ok(Shown::Binary { len }) => {
                         view! {
                             <p class="text-slate-500 dark:text-slate-400">
-                                {format!("Not text ({len} bytes), so it is not shown.")}
+                                {format!("Not text ({len} bytes), so it is not shown or edited here.")}
                             </p>
                         }
                             .into_any()
                     }
-                    Err(e) => {
-                        view! { <p class="text-sm text-red-600 dark:text-red-400">{e}</p> }
-                            .into_any()
+                    Err(e) => view! { <p class=ERROR>{e}</p> }.into_any(),
+                })
+        }}
+        {move || {
+            confirming
+                .get()
+                .then(|| {
+                    view! {
+                        <Confirm
+                            message=format!(
+                                "Delete '{}'? If the store is not under git there is no copy and no trash.",
+                                name.get_value(),
+                            )
+                            label="Delete"
+                            danger=true
+                            on_yes=delete
+                            on_no=Callback::new(move |_| confirming.set(false))
+                        />
                     }
                 })
         }}
+    }
+}
+
+/// A new secret, or new text for one that is there.
+#[component]
+fn Editor(
+    original: Option<(String, String)>,
+    pane: RwSignal<Pane>,
+    reload: Callback<()>,
+    notice: RwSignal<Option<String>>,
+) -> impl IntoView {
+    let editing = original.is_some();
+    let (first_name, first_text) = original.clone().unwrap_or_default();
+    let name = RwSignal::new(first_name.clone());
+    let text = RwSignal::new(first_text);
+    let error = RwSignal::new(None::<String>);
+    let busy = RwSignal::new(false);
+    let confirming = RwSignal::new(false);
+
+    let save = Callback::new(move |_: ()| {
+        confirming.set(false);
+        busy.set(true);
+        error.set(None);
+        let (n, t) = (name.get(), text.get());
+        spawn_local(async move {
+            let done = if editing {
+                api::update(&n, &t).await
+            } else {
+                api::add(&n, &t).await
+            };
+            match done {
+                Ok(lines) => {
+                    tell(notice, lines);
+                    pane.set(Pane::View(n.trim().to_string()));
+                    reload.run(());
+                }
+                Err(e) => error.set(Some(e)),
+            }
+            busy.set(false);
+        });
+    });
+
+    // Updating replaces what is there, so it asks first; a new secret does not.
+    let click_save = move |_| {
+        if editing {
+            confirming.set(true);
+        } else {
+            save.run(());
+        }
+    };
+
+    let back = {
+        let first_name = first_name.clone();
+        move |_| {
+            pane.set(if editing {
+                Pane::View(first_name.clone())
+            } else {
+                Pane::Empty
+            })
+        }
+    };
+
+    view! {
+        <h2 class="mb-3 text-lg font-semibold">{if editing { "Edit secret" } else { "New secret" }}</h2>
+        <div class="flex max-w-2xl flex-col gap-3">
+            <input
+                class=FIELD
+                placeholder="Name, such as notes/servers"
+                disabled=editing
+                prop:value=move || name.get()
+                on:input:target=move |ev| name.set(ev.target().value())
+            />
+            <textarea
+                class="h-64 w-full rounded border border-slate-300 bg-white px-3 py-2 font-mono text-sm dark:border-slate-600 dark:bg-slate-800"
+                spellcheck="false"
+                autocomplete="off"
+                prop:value=move || text.get()
+                on:input:target=move |ev| text.set(ev.target().value())
+            ></textarea>
+            {move || error.get().map(|e| view! { <p class=ERROR>{e}</p> })}
+            <div class="flex gap-2">
+                <button class=PRIMARY disabled=move || busy.get() on:click=click_save>
+                    "Save"
+                </button>
+                <button class=BTN on:click=back>
+                    "Cancel"
+                </button>
+            </div>
+        </div>
+        {move || {
+            confirming
+                .get()
+                .then(|| {
+                    view! {
+                        <Confirm
+                            message=format!("Replace what is in '{}' with this text?", name.get())
+                            label="Replace"
+                            danger=false
+                            on_yes=save
+                            on_no=Callback::new(move |_| confirming.set(false))
+                        />
+                    }
+                })
+        }}
+    }
+}
+
+/// Renames a secret, or moves it into another folder.
+#[component]
+fn RenameForm(
+    name: String,
+    pane: RwSignal<Pane>,
+    reload: Callback<()>,
+    notice: RwSignal<Option<String>>,
+) -> impl IntoView {
+    let from = StoredValue::new(name.clone());
+    let to = RwSignal::new(name);
+    let error = RwSignal::new(None::<String>);
+
+    let go = move |ev: leptos::ev::SubmitEvent| {
+        ev.prevent_default();
+        let target = to.get().trim().to_string();
+        spawn_local(async move {
+            match api::rename(&from.get_value(), &target).await {
+                Ok(lines) => {
+                    tell(notice, lines);
+                    pane.set(Pane::View(target));
+                    reload.run(());
+                }
+                Err(e) => error.set(Some(e)),
+            }
+        });
+    };
+
+    view! {
+        <h2 class="mb-3 text-lg font-semibold">"Rename secret"</h2>
+        <form class="flex max-w-2xl flex-col gap-3" on:submit=go>
+            <input
+                class=FIELD
+                prop:value=move || to.get()
+                on:input:target=move |ev| to.set(ev.target().value())
+            />
+            {move || error.get().map(|e| view! { <p class=ERROR>{e}</p> })}
+            <div class="flex gap-2">
+                <button type="submit" class=PRIMARY>
+                    "Rename"
+                </button>
+                <button
+                    type="button"
+                    class=BTN
+                    on:click=move |_| pane.set(Pane::View(from.get_value()))
+                >
+                    "Cancel"
+                </button>
+            </div>
+        </form>
+    }
+}
+
+/// A question that blocks the window until it is answered. Esc says no.
+#[component]
+fn Confirm(
+    message: String,
+    label: &'static str,
+    danger: bool,
+    on_yes: Callback<()>,
+    on_no: Callback<()>,
+) -> impl IntoView {
+    let esc = window_event_listener(leptos::ev::keydown, move |ev| {
+        if ev.key() == "Escape" {
+            on_no.run(());
+        }
+    });
+    on_cleanup(move || esc.remove());
+
+    view! {
+        <div class="fixed inset-0 z-10 flex items-center justify-center bg-black/50">
+            <div class="w-96 max-w-[90vw] rounded-lg bg-white p-4 shadow-xl dark:bg-slate-800">
+                <p class="mb-4">{message}</p>
+                <div class="flex justify-end gap-2">
+                    <button class=BTN on:click=move |_| on_no.run(())>
+                        "Cancel"
+                    </button>
+                    <button
+                        class=if danger { DANGER } else { PRIMARY }
+                        on:click=move |_| on_yes.run(())
+                    >
+                        {label}
+                    </button>
+                </div>
+            </div>
+        </div>
     }
 }
