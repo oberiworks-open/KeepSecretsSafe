@@ -1,0 +1,23 @@
+# KeepSecretsSafe
+
+All notable changes to this project are documented in this file,
+grouped by push and referenced by short commit SHA.
+
+## 2026-12-02 (c5c6186)
+
+### Features
+
+- kssui --version and --help, the same version as kss (ed3e875)
+
+### Other Changes
+
+- contributing guide, conventional commits and how a release is made (747d964)
+- release from a committed RELEASE_NOTES.md, all builds or nothing (f80c51a)
+- build, test and release kssui in CI (ticket 006) (c0efd5e)
+- kssui --panel, a tray icon and a small panel, and one kssui at a time (ticket 006) (569f643)
+- add, edit, rename and delete secrets in kssui, with confirmation (ticket 006) (12e0acb)
+- kssui, a desktop window that unlocks the store and lists its secrets (ticket 006) (9440cf4)
+- unlock with a passphrase the caller already has, for kssui (ticket 006) (6bfc00a)
+- move add, delete and rename into a shared ops module (ticket 006) (495eb9c)
+- split kss into a library and the CLI so kssui can share it (ticket 006) (06e3b71)
+
