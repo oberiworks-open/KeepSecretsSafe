@@ -37,17 +37,27 @@ pub fn App() -> impl IntoView {
     let refresh = move || {
         spawn_local(async move {
             if let Ok(now) = api::status().await {
-                status.set(now);
+                // `set` wakes everything reading the signal even when the value
+                // is the same, so only set a change.
+                if status.get_untracked() != now {
+                    status.set(now);
+                }
             }
         })
     };
     refresh();
     set_interval(refresh, Duration::from_secs(1));
 
+    // Which screen to show. A memo only wakes the switch below when this
+    // changes: the status itself changes every second while the countdown runs,
+    // and rebuilding the screen then would empty the passphrase box and lose
+    // the selected secret.
+    let unlocked = Memo::new(move |_| status.get().unlocked());
+
     view! {
         <main class="h-screen flex flex-col bg-white text-slate-900 dark:bg-slate-900 dark:text-slate-100">
             {move || {
-                if status.get().unlocked() {
+                if unlocked.get() {
                     view! { <Open status /> }.into_any()
                 } else {
                     view! { <Locked status /> }.into_any()
