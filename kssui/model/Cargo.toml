@@ -1,0 +1,12 @@
+# What the kssui window and its Tauri backend say to each other. It depends on
+# serde only, so it builds for the desktop and for the browser (wasm32), and its
+# rules can be tested without either.
+[package]
+name = "kssui-model"
+version = "0.1.0"
+edition = "2024"
+license = "BSD-3-Clause"
+publish = false
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }

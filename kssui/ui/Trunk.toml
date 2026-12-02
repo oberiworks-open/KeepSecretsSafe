@@ -1,0 +1,12 @@
+[build]
+target = "./index.html"
+dist = "./dist"
+
+[serve]
+# Must equal devUrl in ../tauri.conf.json. Not 1420, which riteui uses.
+port = 1421
+open = false
+ws_protocol = "ws"
+
+[tools]
+tailwindcss = "4.3.3"

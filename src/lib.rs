@@ -11,3 +11,6 @@ pub mod lockwatch;
 pub mod ops;
 pub mod store;
 pub mod stores;
+
+/// What `agent::unlock_with` takes, so a front end needs no `age` of its own.
+pub use age::secrecy::SecretString;
