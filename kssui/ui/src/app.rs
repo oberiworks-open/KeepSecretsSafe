@@ -7,9 +7,30 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use std::time::Duration;
 
+/// Whether a confirmation is on screen, so Esc answers it rather than hiding
+/// the panel behind it.
+#[derive(Clone, Copy)]
+struct DialogOpen(RwSignal<bool>);
+
 #[component]
 pub fn App() -> impl IntoView {
     let status = RwSignal::new(Status::locked());
+    let dialog = DialogOpen(RwSignal::new(false));
+    provide_context(dialog);
+
+    // In `kssui --panel`, Esc puts the panel away.
+    let panel = RwSignal::new(false);
+    spawn_local(async move {
+        panel.set(api::is_panel().await.unwrap_or(false));
+    });
+    let esc = window_event_listener(leptos::ev::keydown, move |ev| {
+        if ev.key() == "Escape" && panel.get_untracked() && !dialog.0.get_untracked() {
+            spawn_local(async {
+                let _ = api::hide_panel().await;
+            });
+        }
+    });
+    on_cleanup(move || esc.remove());
 
     // The agent locks on its own clock (and when the screen locks), so ask it
     // rather than keep a countdown of our own.
@@ -510,6 +531,10 @@ fn Confirm(
         }
     });
     on_cleanup(move || esc.remove());
+
+    let open = expect_context::<DialogOpen>().0;
+    open.set(true);
+    on_cleanup(move || open.set(false));
 
     view! {
         <div class="fixed inset-0 z-10 flex items-center justify-center bg-black/50">

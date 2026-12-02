@@ -13,6 +13,8 @@
     "allow-add",
     "allow-update",
     "allow-remove",
-    "allow-rename"
+    "allow-rename",
+    "allow-is-panel",
+    "allow-hide-panel"
   ]
 }

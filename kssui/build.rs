@@ -2,7 +2,17 @@
 //! `capabilities/` rather than every command being open by default.
 
 const COMMANDS: &[&str] = &[
-    "status", "unlock", "lock", "list", "show", "add", "update", "remove", "rename",
+    "status",
+    "unlock",
+    "lock",
+    "list",
+    "show",
+    "add",
+    "update",
+    "remove",
+    "rename",
+    "is_panel",
+    "hide_panel",
 ];
 
 fn main() {
