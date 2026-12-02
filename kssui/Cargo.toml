@@ -32,4 +32,5 @@ tauri-build = "2.7"
 [dependencies]
 keepsecretssafe = { path = ".." }
 kssui-model = { path = "model" }
-tauri = "2.12"
+tauri = { version = "2.12", features = ["tray-icon", "image-png"] }
+tauri-plugin-single-instance = "2"

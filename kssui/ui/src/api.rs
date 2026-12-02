@@ -80,3 +80,13 @@ pub async fn remove(name: &str) -> Result<Vec<String>, String> {
 pub async fn rename(from: &str, to: &str) -> Result<Vec<String>, String> {
     call("rename", &Rename { from, to }).await
 }
+
+/// Whether kssui was started with `--panel`.
+pub async fn is_panel() -> Result<bool, String> {
+    call("is_panel", &NoArgs).await
+}
+
+/// Hides the panel window. It does not lock the store.
+pub async fn hide_panel() -> Result<(), String> {
+    call("hide_panel", &NoArgs).await
+}

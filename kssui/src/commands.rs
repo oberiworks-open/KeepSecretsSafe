@@ -1,11 +1,13 @@
 //! The commands the window can call. Each returns `Result<_, String>` so a
 //! failure reaches the window as plain text.
 
+use crate::PanelMode;
 use keepsecretssafe::crypto::Opener;
 use keepsecretssafe::store::{Store, default_root};
 use keepsecretssafe::{SecretString, agent, ops};
 use kssui_model::{Shown, Status};
 use std::path::{Path, PathBuf};
+use tauri::State;
 
 fn current() -> Status {
     Status {
@@ -101,6 +103,21 @@ pub fn remove(name: String) -> Result<Vec<String>, String> {
 pub fn rename(from: String, to: String) -> Result<Vec<String>, String> {
     unlocked()?;
     ops::rename(&store()?, &clean(&from)?, &clean(&to)?)
+}
+
+/// Whether kssui was started with `--panel`.
+#[tauri::command]
+pub fn is_panel(mode: State<PanelMode>) -> bool {
+    mode.0
+}
+
+/// Hides the panel (Esc, in the window). It does not lock: the agent's own
+/// timer does that.
+#[tauri::command]
+pub fn hide_panel(window: tauri::WebviewWindow, mode: State<PanelMode>) {
+    if mode.0 {
+        let _ = window.hide();
+    }
 }
 
 #[cfg(test)]

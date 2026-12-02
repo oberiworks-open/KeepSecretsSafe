@@ -19,6 +19,7 @@
     "windows": [
       {
         "label": "main",
+        "visible": false,
         "title": "KeepSecretsSafe",
         "width": 900,
         "height": 620,
