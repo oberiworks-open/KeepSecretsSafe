@@ -8,5 +8,6 @@ pub mod edit;
 pub mod git;
 pub mod import;
 pub mod lockwatch;
+pub mod ops;
 pub mod store;
 pub mod stores;
