@@ -21,6 +21,38 @@ cargo install --path .
 Or download a Linux binary from the
 [releases](https://github.com/oberiworks-open/KeepSecretsSafe/releases).
 
+## kssui, the desktop window
+
+`kssui` is a window onto the same store: unlock it with your passphrase, see
+and search your secrets, reveal one, and add, edit, rename or delete them. It
+uses the same unlock agent as `kss`, so unlocking in one unlocks both, and
+`kss lock` locks the window. Editing a secret and deleting one each ask first.
+
+```bash
+kssui            # an ordinary window
+kssui --panel    # a small panel behind a tray icon
+```
+
+`kssui --panel` starts hidden. Use the tray icon's menu to show or hide the
+panel, see whether the store is locked, lock it, or quit. The panel hides on
+Esc or when you click elsewhere, and does not lock the store. A second
+`kssui` brings the running one forward instead of starting another.
+
+On GNOME the tray icon needs the AppIndicator extension (Ubuntu has it on).
+Without a tray, `kssui --panel` opens the ordinary window instead. On Linux a
+tray icon can only show a menu, not react to a click, so the panel is shown
+from the menu.
+
+`kssui` starts the unlock agent through `kss`, so keep the two together: the
+release archive `kssui-<target>.tar.gz` holds both, with a `kssui.desktop` and
+icon for your launcher. From source (needs the Tauri system libraries for
+your distribution, and [Trunk](https://trunkrs.dev)):
+
+```bash
+(cd kssui/ui && trunk build --release)
+cargo install --path . && cargo install --path kssui
+```
+
 ## Start
 
 ```bash

@@ -28,3 +28,27 @@ jobs:
         run: cargo clippy --locked --all-targets -- -D warnings
       - name: Tests
         run: cargo test --locked
+
+  # kssui needs Tauri's system libraries and a Trunk build of its front end
+  # (the window's pages are embedded at compile time), so it has its own job.
+  kssui:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install Rust (stable + rustfmt + clippy)
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy
+          rustup default stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install what kssui needs
+        run: scripts/install-kssui-build-deps.sh
+      - name: Build the front end
+        working-directory: kssui/ui
+        run: trunk build --release
+      - name: Clippy (the whole workspace)
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - name: Clippy (the front end, for the browser)
+        run: cargo clippy --locked -p kssui-ui --target wasm32-unknown-unknown -- -D warnings
+      - name: Tests
+        run: cargo test --locked --workspace

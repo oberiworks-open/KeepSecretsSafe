@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=KeepSecretsSafe
+Comment=Open your kss secrets store
+Exec=kssui
+Icon=kssui
+Terminal=false
+Categories=System;Security;
+Actions=panel;
+
+[Desktop Action panel]
+Name=Open as a tray panel
+Exec=kssui --panel
