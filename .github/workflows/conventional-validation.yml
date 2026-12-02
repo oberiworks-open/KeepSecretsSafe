@@ -1,0 +1,34 @@
+name: Conventional validation
+
+# Every commit in a pull request must be a conventional commit, and a branch
+# raised from this repository must be named like feature/..., bugfix/...,
+# chore/... The release notes are worked out from the commit messages, so a
+# message that is not conventional is a change the notes never see.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: lite-actions/git-checkout@90733d329cd6c632c7597660341002e1a1377c44 # v1.1.0
+        with:
+          # The whole history, so the commit range can be worked out.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Validate commits and branch
+        uses: lite-actions/conventional-validator@58b183af47b56f60f49e17fc0dc414db27afa5f5 # v1.3.5
+        with:
+          validate-commits: "true"
+          # A pull request from a fork has the contributor's own branch name
+          # (patch-1), which is theirs to choose: only their commits are checked.
+          validate-branch: ${{ github.event.pull_request.head.repo.fork && 'false' || 'true' }}
+          validate-body: "true"
+          branch-types: "feature bugfix hotfix release chore"

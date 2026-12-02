@@ -1,0 +1,87 @@
+name: Release notes
+
+# Run this by hand just before a release. It writes the release notes and the
+# changelog from the conventional commits since the last release and prints them
+# in the run's summary. It commits nothing: main needs a reviewed, signed commit,
+# so you copy the two files out, commit them by pull request, and merge. Merging
+# a change to RELEASE_NOTES.md starts the Release workflow.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Explicit version, e.g. 0.6.0 (default: worked out from the commits)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  notes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: lite-actions/git-checkout@90733d329cd6c632c7597660341002e1a1377c44 # v1.1.0
+        with:
+          fetch-depth: 0
+          # "Since the last release" comes from the vX.Y.Z tags, and
+          # git-checkout skips tags unless asked, even at full depth.
+          fetch-tags: true
+          persist-credentials: false
+
+      - name: Find the last release
+        id: last
+        run: |
+          set -euo pipefail
+          latest="$(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | awk 'NR == 1 { print; exit }')"
+          printf 'tag=%s\n' "$latest" >> "$GITHUB_OUTPUT"
+          echo "Last release: ${latest:-none}"
+
+      - name: Update the changelog
+        id: changelog
+        uses: lite-actions/conventional-changelog@a90a7caddb6f090596bf208ae8a9790bf7f905aa # v1.0.3
+        with:
+          from: ${{ steps.last.outputs.tag }}
+          title: KeepSecretsSafe
+
+      - name: Write the release notes
+        id: notes
+        uses: lite-actions/release-notes@14ecb0186227a60570707dc36d8a55186d249209 # v1.0.4
+        with:
+          title: KeepSecretsSafe
+          version: ${{ inputs.version }}
+
+      - name: Show what to commit
+        env:
+          VERSION: ${{ steps.notes.outputs.version }}
+          CHANGED: ${{ steps.notes.outputs.changed }}
+        run: |
+          set -euo pipefail
+          {
+            echo "## Release notes for v${VERSION}"
+            echo
+            if [ "$CHANGED" != true ]; then
+              echo "**There are no breaking changes, features or fixes since the last release,"
+              echo "so the Release workflow would refuse these notes.** Land a \`feat:\` or \`fix:\`"
+              echo "first, or pass an explicit version."
+              echo
+            fi
+            echo "Replace \`RELEASE_NOTES.md\` and \`CHANGELOG.md\` with the two files below,"
+            echo "commit them (for example \`docs: release notes for ${VERSION}\` on a branch"
+            echo "\`chore/release-${VERSION}\`), open a pull request and merge it. Merging a"
+            echo "change to \`RELEASE_NOTES.md\` starts the release. Edit the notes first if"
+            echo "they need a human touch."
+            echo
+            echo "### RELEASE_NOTES.md"
+            echo
+            echo '````markdown'
+            cat RELEASE_NOTES.md
+            echo '````'
+            echo
+            echo "### CHANGELOG.md"
+            echo
+            echo '````markdown'
+            cat CHANGELOG.md
+            echo '````'
+          } >> "$GITHUB_STEP_SUMMARY"
