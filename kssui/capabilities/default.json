@@ -1,0 +1,14 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "What the kssui window may do: its own commands and nothing else",
+  "windows": ["main"],
+  "permissions": [
+    "core:default",
+    "allow-status",
+    "allow-unlock",
+    "allow-lock",
+    "allow-list",
+    "allow-show"
+  ]
+}

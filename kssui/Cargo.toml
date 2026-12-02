@@ -1,0 +1,35 @@
+# The desktop window: `kssui`. A Tauri window over the Leptos front end in
+# `ui/`. It does nothing to a store itself: every read and change goes through
+# the `keepsecretssafe` library, so `kss` and `kssui` are one implementation.
+#
+# Building it needs the front end built first (`trunk build --release` in
+# `ui/`), since the window's pages are embedded at compile time.
+[package]
+name = "kssui"
+version = "0.1.0"
+edition = "2024"
+license = "BSD-3-Clause"
+description = "kssui: a desktop window for the kss store"
+publish = false
+
+[lib]
+name = "kssui_lib"
+
+[[bin]]
+name = "kssui"
+path = "src/main.rs"
+
+[features]
+# The window's pages are the ones built into the binary, so a plain `cargo
+# build` makes a working window. `cargo tauri dev` turns this off to serve them
+# live from `trunk serve` instead.
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
+
+[build-dependencies]
+tauri-build = "2.7"
+
+[dependencies]
+keepsecretssafe = { path = ".." }
+kssui-model = { path = "model" }
+tauri = "2.12"

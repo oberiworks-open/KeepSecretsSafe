@@ -1,3 +1,11 @@
+# `kssui` (the desktop UI) lives in this workspace but a plain `cargo build`,
+# `cargo test` or `cargo install --path .` is still only `kss`: building the
+# UI needs Tauri's system libraries and a Trunk build of its front end first.
+[workspace]
+members = [".", "kssui", "kssui/model", "kssui/ui"]
+default-members = ["."]
+resolver = "3"
+
 [package]
 name = "keepsecretssafe"
 authors = ["github.com/mrdoodles"]
