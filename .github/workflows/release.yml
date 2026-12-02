@@ -10,6 +10,11 @@ name: Build Release Binaries
 #
 # Linux only for now: kss's agent uses Unix sockets, XDG_RUNTIME_DIR and
 # Linux's PR_SET_DUMPABLE, so macOS and Windows need code changes first.
+#
+# Two kinds of archive: kss alone (static musl, runs anywhere) and kssui with
+# its own kss (glibc, since the window needs WebKitGTK, which cannot be static).
+# A tag from before kssui existed cannot build the second kind, so republishing
+# one by hand fails at build-ui and needs that job taken out for that run.
 
 on:
   push:
@@ -115,10 +120,92 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
+  build-ui:
+    needs: release-tag
+    if: >-
+      !cancelled() && (github.event_name == 'workflow_dispatch'
+      || needs.release-tag.outputs.new-tag == 'true')
+    name: Build kssui ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    env:
+      TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || needs.release-tag.outputs.new-tag-version }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+          - runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+    steps:
+      - name: Check the tag
+        run: |
+          tag="v${TAG#v}"
+          case $tag in
+            v[0-9]*.[0-9]*.[0-9]*) ;;
+            *) echo "::error::'$TAG' is not a version tag like v1.2.3"; exit 1 ;;
+          esac
+          echo "TAG=$tag" >> "$GITHUB_ENV"
+          echo "VERSION=${tag#v}" >> "$GITHUB_ENV"
+
+      - name: Checkout the tag
+        uses: actions/checkout@v6
+        with:
+          ref: refs/tags/${{ env.TAG }}
+
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal
+
+      - name: Install what kssui needs
+        run: scripts/install-kssui-build-deps.sh
+
+      - name: Build the front end
+        working-directory: kssui/ui
+        run: trunk build --release
+
+      - name: Build
+        env:
+          KSS_RELEASE_VERSION: ${{ env.VERSION }}
+        run: >-
+          cargo build --release --locked
+          -p keepsecretssafe -p kssui
+          --target "${{ matrix.target }}"
+
+      - name: Test the binaries
+        run: |
+          dir="target/${{ matrix.target }}/release"
+          test "$("$dir/kss" --version)" = "kss $VERSION"
+          # kssui opens a window, so it cannot run here; at least check that it
+          # finds every library it links.
+          if ldd "$dir/kssui" | grep "not found"; then
+            echo "::error::kssui is missing a library"
+            exit 1
+          fi
+
+      - name: Package
+        run: |
+          dir="target/${{ matrix.target }}/release"
+          mkdir stage dist
+          cp "$dir/kss" "$dir/kssui" LICENSE README.md stage/
+          cp kssui/packaging/kssui.desktop stage/
+          cp kssui/icons/128x128.png stage/kssui.png
+          archive="kssui-${{ matrix.target }}.tar.gz"
+          tar -czf "dist/$archive" -C stage .
+          (cd dist && sha256sum "$archive" > "$archive.sha256")
+          cat "dist/$archive.sha256"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: kssui-${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+
   publish:
-    needs: [release-tag, build]
+    needs: [release-tag, build, build-ui]
     if: >-
       !cancelled() && needs.build.result == 'success'
+      && needs.build-ui.result == 'success'
     runs-on: ubuntu-latest
     permissions:
       # create the release and upload its files
