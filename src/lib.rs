@@ -14,3 +14,7 @@ pub mod stores;
 
 /// What `agent::unlock_with` takes, so a front end needs no `age` of its own.
 pub use age::secrecy::SecretString;
+
+/// What `kss --version` and `kssui --version` report: the release version, or
+/// `git describe` for a build between releases (see `build.rs`).
+pub const VERSION: &str = env!("KSS_BUILD_VERSION");

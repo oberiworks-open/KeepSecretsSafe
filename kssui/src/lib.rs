@@ -14,8 +14,35 @@ use tauri::Manager;
 /// Whether `--panel` was given. Managed as state so commands can read it.
 pub struct PanelMode(pub bool);
 
+/// What to print instead of opening a window, if the command line asks for it.
+/// Answered before Tauri starts, so it works with no display.
+fn early_answer(args: &[String]) -> Option<String> {
+    for arg in args {
+        match arg.as_str() {
+            "--version" | "-V" => return Some(format!("kssui {}", keepsecretssafe::VERSION)),
+            "--help" | "-h" => {
+                return Some(
+                    "kssui: a window for the kss store\n\n\
+                     Usage: kssui [--panel]\n\n\
+                     \x20 --panel        start hidden behind a tray icon, with a small panel\n\
+                     \x20 -V, --version  print the version\n\
+                     \x20 -h, --help     print this help"
+                        .to_string(),
+                );
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
 pub fn run() {
-    let panel = std::env::args().any(|a| a == "--panel");
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if let Some(text) = early_answer(&args) {
+        println!("{text}");
+        return;
+    }
+    let panel = args.iter().any(|a| a == "--panel");
     tauri::Builder::default()
         // A second `kssui` raises the one that is running instead of starting
         // another that would hold the same store open twice.
@@ -69,4 +96,35 @@ pub fn run() {
         })
         .run(tauri::generate_context!())
         .expect("error while running kssui");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::early_answer;
+
+    fn args(list: &[&str]) -> Vec<String> {
+        list.iter().map(|a| a.to_string()).collect()
+    }
+
+    #[test]
+    fn version_flag_prints_the_kss_version() {
+        let said = early_answer(&args(&["--version"])).unwrap();
+        assert_eq!(said, format!("kssui {}", keepsecretssafe::VERSION));
+        assert_eq!(early_answer(&args(&["-V"])).unwrap(), said);
+    }
+
+    #[test]
+    fn help_flag_mentions_the_panel_option() {
+        assert!(
+            early_answer(&args(&["--help"]))
+                .unwrap()
+                .contains("--panel")
+        );
+    }
+
+    #[test]
+    fn no_flag_or_panel_opens_the_window() {
+        assert!(early_answer(&args(&[])).is_none());
+        assert!(early_answer(&args(&["--panel"])).is_none());
+    }
 }

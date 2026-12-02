@@ -31,6 +31,7 @@ uses the same unlock agent as `kss`, so unlocking in one unlocks both, and
 ```bash
 kssui            # an ordinary window
 kssui --panel    # a small panel behind a tray icon
+kssui --version  # the same version as kss --version
 ```
 
 `kssui --panel` starts hidden. Use the tray icon's menu to show or hide the
