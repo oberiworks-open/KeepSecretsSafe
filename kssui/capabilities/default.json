@@ -9,6 +9,10 @@
     "allow-unlock",
     "allow-lock",
     "allow-list",
-    "allow-show"
+    "allow-show",
+    "allow-add",
+    "allow-update",
+    "allow-remove",
+    "allow-rename"
   ]
 }

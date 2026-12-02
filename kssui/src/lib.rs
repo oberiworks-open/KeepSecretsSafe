@@ -13,6 +13,10 @@ pub fn run() {
             commands::lock,
             commands::list,
             commands::show,
+            commands::add,
+            commands::update,
+            commands::remove,
+            commands::rename,
         ])
         .run(tauri::generate_context!())
         .expect("error while running kssui");

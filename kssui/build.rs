@@ -1,7 +1,9 @@
 //! Lists the commands the window may call, so each needs a permission in
 //! `capabilities/` rather than every command being open by default.
 
-const COMMANDS: &[&str] = &["status", "unlock", "lock", "list", "show"];
+const COMMANDS: &[&str] = &[
+    "status", "unlock", "lock", "list", "show", "add", "update", "remove", "rename",
+];
 
 fn main() {
     tauri_build::try_build(
