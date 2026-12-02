@@ -122,7 +122,8 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     permissions:
-      contents: read
+      # write, to upload to the draft release
+      contents: write
     env:
       VERSION: ${{ needs.check.outputs.version }}
       GH_TOKEN: ${{ github.token }}
@@ -182,7 +183,8 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     permissions:
-      contents: read
+      # write, to upload to the draft release
+      contents: write
     env:
       VERSION: ${{ needs.check.outputs.version }}
       GH_TOKEN: ${{ github.token }}
@@ -279,6 +281,8 @@ jobs:
       issues: write
     env:
       GH_TOKEN: ${{ github.token }}
+      # No checkout in this job, so gh cannot find the repository from git.
+      GH_REPO: ${{ github.repository }}
       VERSION: ${{ needs.check.outputs.version }}
     steps:
       - name: Delete the draft and say so
