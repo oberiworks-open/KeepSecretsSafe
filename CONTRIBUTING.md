@@ -27,7 +27,8 @@ are not conventional.
 ## Branches
 
 A branch you raise in this repository is named `feature/…`, `bugfix/…`,
-`hotfix/…`, `release/…` or `chore/…`. If you contribute from a fork, name your
+`hotfix/…`, `release/…` or `chore/…`, with lowercase letters, digits and hyphens
+only (no dots: `release/0-7-0`). If you contribute from a fork, name your
 branch as you like.
 
 Pull requests are merged with a merge commit, not squashed, so each commit's
@@ -51,7 +52,8 @@ A release is made by committing `RELEASE_NOTES.md` to `main`:
 1. Run the **Release notes** workflow (Actions tab, "Run workflow"). It prints
    the notes and the changelog in the run's summary and commits nothing.
 2. Put those into `RELEASE_NOTES.md` and `CHANGELOG.md` (edit the words if they
-   need it), commit as `docs: release notes for X.Y.Z`, open a pull request and
+   need it), commit as `docs: release notes for X.Y.Z` on a branch named
+   `release/X-Y-Z` (branch names cannot contain dots), open a pull request and
    merge it.
 3. The **Release** workflow starts. It refuses, and opens an issue, if the notes
    are missing, say nothing changed, or carry a version that is already
