@@ -69,7 +69,8 @@ jobs:
             fi
             echo "Replace \`RELEASE_NOTES.md\` and \`CHANGELOG.md\` with the two files below,"
             echo "commit them (for example \`docs: release notes for ${VERSION}\` on a branch"
-            echo "\`chore/release-${VERSION}\`), open a pull request and merge it. Merging a"
+            echo "\`release/${VERSION//./-}\`: branch names cannot contain dots), open a pull request"
+            echo "and merge it. Merging a"
             echo "change to \`RELEASE_NOTES.md\` starts the release. Edit the notes first if"
             echo "they need a human touch."
             echo
