@@ -1,21 +1,13 @@
 //! kss (KeepSecretsSafe): secrets, codes and notes kept age-encrypted in one
 //! local store, opened with a passphrase and locked again after a while.
 
-mod agent;
-mod crypto;
-mod edit;
-mod git;
-mod import;
-mod lockwatch;
-mod store;
-mod stores;
-
 use clap::{Parser, Subcommand};
-use crypto::{encrypt, recipient, Opener, RECIPIENT_FILE};
+use keepsecretssafe::crypto::{Opener, RECIPIENT_FILE};
+use keepsecretssafe::store::{default_root, read, write_atomic, Store};
+use keepsecretssafe::{agent, crypto, edit, git, import, store, stores};
 use std::io::{IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use store::{default_root, read, write_atomic, Store};
 use zeroize::Zeroizing;
 
 #[derive(Parser, Debug)]
@@ -352,17 +344,7 @@ fn fail(message: String) -> ExitCode {
     ExitCode::FAILURE
 }
 
-/// What happened, for stderr.
-type Done = Result<Vec<String>, String>;
-
-/// Commits if git-backed, adding git's note to `lines`.
-fn committed(store: &Store, paths: &[&Path], message: &str, mut lines: Vec<String>) -> Done {
-    match git::commit(&store.root, paths, message) {
-        Ok(note) => lines.extend(note),
-        Err(e) => lines.push(format!("warning: saved, but not committed: {e}")),
-    }
-    Ok(lines)
-}
+use keepsecretssafe::ops::{self, committed, Done};
 
 fn init(root: &Path, with_git: bool) -> Done {
     use std::os::unix::fs::DirBuilderExt;
@@ -489,17 +471,14 @@ fn put_under_git(store: &Store, mut lines: Vec<String>) -> Done {
 
 fn ls(store: &Store) -> Done {
     let mut out = std::io::stdout().lock();
-    for file in store.encrypted()? {
-        writeln!(out, "{}", store.name(&file)).map_err(|e| e.to_string())?;
+    for name in ops::list(store)? {
+        writeln!(out, "{name}").map_err(|e| e.to_string())?;
     }
     Ok(vec![])
 }
 
 fn show(store: &Store, name: &Path) -> Done {
-    let path = store.existing(name)?;
-    let plain = Opener::load()?
-        .decrypt(&read(&path)?)
-        .map_err(|e| format!("{}: cannot decrypt: {e}", store.name(&path)))?;
+    let plain = ops::show(store, name, &Opener::load()?)?;
     let mut out = std::io::stdout().lock();
     out.write_all(&plain)
         .and_then(|_| out.flush())
@@ -563,31 +542,29 @@ fn add(store: &Store, source: &Path, name: Option<&Path>, remove: bool, force: b
             }
         }
     };
-    let dest = store.target(&name)?;
-    let existed = dest.exists();
-    if existed && !force {
+    if !force && ops::exists(store, &name)? {
         return Err(format!(
             "{} is already in the store (use `kss edit`, or --force to replace it)",
-            store.name(&dest)
+            store.name(&store.target(&name)?)
         ));
     }
-    write_atomic(&dest, &encrypt(&plain, &recipient(&store.root)?)?, 0o644)?;
-    let mut lines = vec![format!(
-        "encrypted {} -> {}",
-        if stdin {
-            "stdin".to_string()
-        } else {
-            source.display().to_string()
-        },
-        store.name(&dest)
-    )];
+    let (shown, mut lines) = ops::put(store, &name, &plain, true)?;
+    lines.insert(
+        0,
+        format!(
+            "encrypted {} -> {shown}",
+            if stdin {
+                "stdin".to_string()
+            } else {
+                source.display().to_string()
+            }
+        ),
+    );
     if remove && !stdin {
         std::fs::remove_file(source).map_err(|e| format!("{}: {e}", source.display()))?;
-        lines.push(format!("removed {}", source.display()));
+        lines.insert(1, format!("removed {}", source.display()));
     }
-    let verb = if existed { "update" } else { "add" };
-    let message = format!("{verb}: {}", store.name(&dest));
-    committed(store, &[dest.as_path()], &message, lines)
+    Ok(lines)
 }
 
 fn rm(store: &Store, name: &Path, yes: bool) -> Done {
@@ -606,40 +583,11 @@ fn rm(store: &Store, name: &Path, yes: bool) -> Done {
         ),
         yes,
     )?;
-    std::fs::remove_file(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-    committed(
-        store,
-        &[path.as_path()],
-        &format!("delete: {shown}"),
-        vec![format!("deleted {shown}")],
-    )
+    ops::delete(store, name)
 }
 
 fn mv(store: &Store, from: &Path, to: &Path) -> Done {
-    let plan = store.plan_move(from, to)?;
-    let count = if plan.is_dir {
-        store
-            .encrypted()?
-            .iter()
-            .filter(|p| p.starts_with(&plan.from))
-            .count()
-    } else {
-        1
-    };
-    store.do_move(&plan)?;
-    let (old, new) = (store.name(&plan.from), store.name(&plan.to));
-    let what = if plan.is_dir {
-        let s = if count == 1 { "" } else { "s" };
-        format!("moved {old} -> {new} ({count} file{s})")
-    } else {
-        format!("renamed {old} -> {new}")
-    };
-    committed(
-        store,
-        &[plan.from.as_path(), plan.to.as_path()],
-        &format!("update: rename {old} to {new}"),
-        vec![what],
-    )
+    ops::rename(store, from, to)
 }
 
 fn import(store: &Store, args: &import::ImportArgs) -> Done {
@@ -728,6 +676,7 @@ fn passwd() -> Done {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use keepsecretssafe::crypto::{encrypt, recipient};
 
     /// A finished store with one secret, as `kss init` and `kss add` leave it.
     fn existing_store() -> tempfile::TempDir {

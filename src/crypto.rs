@@ -205,6 +205,12 @@ pub fn open_key(key_file: &[u8], passphrase: SecretString) -> Result<Zeroizing<S
 /// The store's key, from the key file, asking for the passphrase on the
 /// terminal.
 pub fn ask_and_open_key() -> Result<Zeroizing<String>, String> {
+    open_key_file(ask_passphrase("Passphrase")?)
+}
+
+/// The store's key, from the key file, opened with `passphrase`. For a front
+/// end that has its own way to ask, such as `kssui`.
+pub fn open_key_file(passphrase: SecretString) -> Result<Zeroizing<String>, String> {
     let file = identity_path()?;
     let bytes = std::fs::read(&file).map_err(|e| {
         format!(
@@ -214,7 +220,7 @@ pub fn ask_and_open_key() -> Result<Zeroizing<String>, String> {
             file.display()
         )
     })?;
-    open_key(&bytes, ask_passphrase("Passphrase")?).map_err(|e| format!("{}: {e}", file.display()))
+    open_key(&bytes, passphrase).map_err(|e| format!("{}: {e}", file.display()))
 }
 
 /// Parses the key text into identities.
