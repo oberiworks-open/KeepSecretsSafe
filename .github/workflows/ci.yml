@@ -16,7 +16,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v6
+      - name: Checkout
+        uses: lite-actions/git-checkout@90733d329cd6c632c7597660341002e1a1377c44 # v1.1.0
+        with:
+          persist-credentials: false
       - name: Install Rust (stable + rustfmt + clippy)
         run: |
           rustup toolchain install stable --profile minimal --component rustfmt,clippy
@@ -28,6 +31,8 @@ jobs:
         run: cargo clippy --locked --all-targets -- -D warnings
       - name: Tests
         run: cargo test --locked
+      - name: Release notes check
+        run: bash tests/check-release-notes.sh
 
   # kssui needs Tauri's system libraries and a Trunk build of its front end
   # (the window's pages are embedded at compile time), so it has its own job.
@@ -35,7 +40,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v6
+      - name: Checkout
+        uses: lite-actions/git-checkout@90733d329cd6c632c7597660341002e1a1377c44 # v1.1.0
+        with:
+          persist-credentials: false
       - name: Install Rust (stable + rustfmt + clippy)
         run: |
           rustup toolchain install stable --profile minimal --component rustfmt,clippy

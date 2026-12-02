@@ -405,3 +405,7 @@ Set up the hooks with:
 ```bash
 pre-commit install --hook-type pre-commit --hook-type pre-push
 ```
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md): conventional commits, branch names, and how a release is made.

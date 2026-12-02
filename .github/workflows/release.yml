@@ -1,65 +1,131 @@
-name: Build Release Binaries
+name: Release
 
-# A push to main lets ccv tag a new version from the conventional commits
-# since the last tag. When it does, the same run builds the binaries and
-# publishes them as that tag's GitHub release: a tag pushed with the
-# workflow's own token would not start another workflow.
+# A release is made by committing RELEASE_NOTES.md to main. Run the "Release
+# notes" workflow first, commit what it prints by pull request, and merge.
 #
-# Run it by hand with an existing tag to build and publish (or republish)
-# that tag's release.
+# This workflow then
+#   1. checks the notes (scripts/check-release-notes.sh): a new version, and not
+#      the same notes as the last release. If they are not, nothing is built and
+#      an issue is raised;
+#   2. drafts a GitHub release (no tag yet, and nobody can see it);
+#   3. builds kss (static musl) and kssui with its own kss (glibc, since the
+#      window needs WebKitGTK, which cannot be static), for x86_64 and aarch64,
+#      and uploads each archive to the draft;
+#   4. publishes the draft, which creates the tag, only if all four builds
+#      worked. If any failed, the draft is deleted and an issue is raised: no
+#      tag exists, so the version is still free.
+#
+# To retry after a failure, use "Run workflow" (not "Re-run failed jobs": the
+# draft is gone by then). The same button re-runs a release by hand.
 #
 # Linux only for now: kss's agent uses Unix sockets, XDG_RUNTIME_DIR and
 # Linux's PR_SET_DUMPABLE, so macOS and Windows need code changes first.
-#
-# Two kinds of archive: kss alone (static musl, runs anywhere) and kssui with
-# its own kss (glibc, since the window needs WebKitGTK, which cannot be static).
-# A tag from before kssui existed cannot build the second kind, so republishing
-# one by hand fails at build-ui and needs that job taken out for that run.
 
 on:
   push:
-    branches:
-      - "main"
-    paths:
-      - "**"
-      - "!docs/**"
+    branches: [main]
+    paths: [RELEASE_NOTES.md]
   workflow_dispatch:
-    inputs:
-      tag:
-        description: An existing tag to build and publish, e.g. v0.3.0
-        required: true
 
 permissions:
   contents: read
 
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 jobs:
-  release-tag:
-    if: github.event_name == 'push'
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     permissions:
-      # create tag
-      contents: write
-    runs-on: ubuntu-latest
+      contents: read
+      issues: write
     outputs:
-      new-tag: ${{ steps.ccv.outputs.new-tag }}
-      new-tag-version: ${{ steps.ccv.outputs.new-tag-version }}
+      version: ${{ steps.check.outputs.version }}
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Checkout
+        uses: lite-actions/git-checkout@90733d329cd6c632c7597660341002e1a1377c44 # v1.1.0
         with:
           fetch-depth: 0
-      - name: Bump tag if necessary
-        id: ccv
-        uses: smlx/ccv@7318e2f25a52dcd550e75384b84983973251a1f8 # v0.10.0
+          # The check compares against the last vX.Y.Z tag, and git-checkout
+          # skips tags unless asked, even at full depth.
+          fetch-tags: true
+          persist-credentials: false
+
+      - name: Check the release notes
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          reason_file="${RUNNER_TEMP}/reason.txt"
+          if version="$(scripts/check-release-notes.sh 2> "$reason_file")"; then
+            printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
+            echo "Releasing v${version}"
+            exit 0
+          fi
+          reason="$(sed 's/^error: //' "$reason_file")"
+          echo "::error title=No release was built::${reason}"
+          title="Release not built: ${reason%%:*}"
+          existing="$(gh issue list --state open --limit 100 --json title --jq '.[].title')"
+          if [[ $'\n'"$existing"$'\n' == *$'\n'"$title"$'\n'* ]]; then
+            echo "An open issue already says this."
+          else
+            gh issue create --title "$title" --body "The release workflow did not build a release.
+
+          ${reason}
+
+          Run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}
+
+          To release: run the **Release notes** workflow, commit its output to \`RELEASE_NOTES.md\` by pull request, and merge."
+          fi
+          exit 1
+
+  draft:
+    needs: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    outputs:
+      id: ${{ steps.draft.outputs.id }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - name: Checkout
+        uses: lite-actions/git-checkout@90733d329cd6c632c7597660341002e1a1377c44 # v1.1.0
+        with:
+          persist-credentials: false
+
+      - name: Draft the release
+        id: draft
+        run: |
+          set -euo pipefail
+          tag="v${VERSION}"
+          # A draft left by an earlier run for this version would hold old files.
+          stale="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/releases" \
+            --jq ".[] | select(.draft and .tag_name == \"${tag}\") | .id")"
+          for old in $stale; do
+            gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/${old}"
+          done
+          id="$(gh api -X POST "repos/${GITHUB_REPOSITORY}/releases" \
+            -f tag_name="$tag" -f target_commitish="$GITHUB_SHA" -f name="$VERSION" \
+            -F draft=true -F body=@RELEASE_NOTES.md --jq .id)"
+          printf 'id=%s\n' "$id" >> "$GITHUB_OUTPUT"
+          echo "Drafted ${tag} (release ${id})"
 
   build:
-    needs: release-tag
-    if: >-
-      !cancelled() && (github.event_name == 'workflow_dispatch'
-      || needs.release-tag.outputs.new-tag == 'true')
+    needs: [check, draft]
     name: Build ${{ matrix.target }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
+    permissions:
+      contents: read
     env:
-      TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || needs.release-tag.outputs.new-tag-version }}
+      VERSION: ${{ needs.check.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
     strategy:
       fail-fast: false
       matrix:
@@ -70,20 +136,10 @@ jobs:
           - runner: ubuntu-24.04-arm
             target: aarch64-unknown-linux-musl
     steps:
-      - name: Check the tag
-        run: |
-          tag="v${TAG#v}"
-          case $tag in
-            v[0-9]*.[0-9]*.[0-9]*) ;;
-            *) echo "::error::'$TAG' is not a version tag like v1.2.3"; exit 1 ;;
-          esac
-          echo "TAG=$tag" >> "$GITHUB_ENV"
-          echo "VERSION=${tag#v}" >> "$GITHUB_ENV"
-
-      - name: Checkout the tag
-        uses: actions/checkout@v6
+      - name: Checkout
+        uses: lite-actions/git-checkout@90733d329cd6c632c7597660341002e1a1377c44 # v1.1.0
         with:
-          ref: refs/tags/${{ env.TAG }}
+          persist-credentials: false
 
       - name: Install Rust
         run: |
@@ -94,8 +150,8 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y musl-tools
 
       - name: Build
-        # Cargo.toml's version is not bumped in commits; the tag is the
-        # version, and build.rs reports it from KSS_RELEASE_VERSION.
+        # Cargo.toml's version is not bumped in commits; the release notes are
+        # the version, and build.rs reports it from KSS_RELEASE_VERSION.
         env:
           KSS_RELEASE_VERSION: ${{ env.VERSION }}
         run: cargo build --release --locked --target "${{ matrix.target }}"
@@ -114,22 +170,22 @@ jobs:
           (cd dist && sha256sum "$archive" > "$archive.sha256")
           cat "dist/$archive.sha256"
 
-      - uses: actions/upload-artifact@v7
-        with:
-          name: kss-${{ matrix.target }}
-          path: dist/*
-          if-no-files-found: error
+      - name: Upload to the draft
+        run: |
+          for f in dist/*; do
+            scripts/upload-release-asset.sh "${{ needs.draft.outputs.id }}" "$f"
+          done
 
   build-ui:
-    needs: release-tag
-    if: >-
-      !cancelled() && (github.event_name == 'workflow_dispatch'
-      || needs.release-tag.outputs.new-tag == 'true')
+    needs: [check, draft]
     name: Build kssui ${{ matrix.target }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
+    permissions:
+      contents: read
     env:
-      TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || needs.release-tag.outputs.new-tag-version }}
+      VERSION: ${{ needs.check.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
     strategy:
       fail-fast: false
       matrix:
@@ -139,20 +195,10 @@ jobs:
           - runner: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
     steps:
-      - name: Check the tag
-        run: |
-          tag="v${TAG#v}"
-          case $tag in
-            v[0-9]*.[0-9]*.[0-9]*) ;;
-            *) echo "::error::'$TAG' is not a version tag like v1.2.3"; exit 1 ;;
-          esac
-          echo "TAG=$tag" >> "$GITHUB_ENV"
-          echo "VERSION=${tag#v}" >> "$GITHUB_ENV"
-
-      - name: Checkout the tag
-        uses: actions/checkout@v6
+      - name: Checkout
+        uses: lite-actions/git-checkout@90733d329cd6c632c7597660341002e1a1377c44 # v1.1.0
         with:
-          ref: refs/tags/${{ env.TAG }}
+          persist-credentials: false
 
       - name: Install Rust
         run: rustup toolchain install stable --profile minimal
@@ -195,37 +241,61 @@ jobs:
           (cd dist && sha256sum "$archive" > "$archive.sha256")
           cat "dist/$archive.sha256"
 
-      - uses: actions/upload-artifact@v7
-        with:
-          name: kssui-${{ matrix.target }}
-          path: dist/*
-          if-no-files-found: error
+      - name: Upload to the draft
+        run: |
+          for f in dist/*; do
+            scripts/upload-release-asset.sh "${{ needs.draft.outputs.id }}" "$f"
+          done
 
   publish:
-    needs: [release-tag, build, build-ui]
-    if: >-
-      !cancelled() && needs.build.result == 'success'
-      && needs.build-ui.result == 'success'
-    runs-on: ubuntu-latest
+    needs: [check, draft, build, build-ui]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     permissions:
-      # create the release and upload its files
       contents: write
     env:
       GH_TOKEN: ${{ github.token }}
-      TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || needs.release-tag.outputs.new-tag-version }}
+      VERSION: ${{ needs.check.outputs.version }}
     steps:
-      - uses: actions/download-artifact@v8
-        with:
-          path: dist
-          merge-multiple: true
-
+      # Publishing the draft creates the tag, at the commit it was drafted for.
       - name: Publish the release
         run: |
-          tag="v${TAG#v}"
-          ls -l dist
-          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
-            gh release upload "$tag" dist/* --clobber --repo "$GITHUB_REPOSITORY"
-          else
-            gh release create "$tag" dist/* --verify-tag --generate-notes \
-              --title "$tag" --repo "$GITHUB_REPOSITORY"
+          set -euo pipefail
+          url="$(gh api -X PATCH "repos/${GITHUB_REPOSITORY}/releases/${{ needs.draft.outputs.id }}" \
+            -F draft=false --jq .html_url)"
+          echo "Published v${VERSION}: ${url}"
+
+  cleanup:
+    needs: [check, draft, build, build-ui, publish]
+    # A build or the publish failed after the draft was made.
+    if: >-
+      always() && needs.draft.result == 'success'
+      && (needs.build.result != 'success' || needs.build-ui.result != 'success'
+      || needs.publish.result != 'success')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - name: Delete the draft and say so
+        run: |
+          set -euo pipefail
+          # Only a draft: if the publish step worked and something later broke,
+          # the release is live and stays.
+          if [ "$(gh api "repos/${GITHUB_REPOSITORY}/releases/${{ needs.draft.outputs.id }}" --jq .draft)" = true ]; then
+            gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/${{ needs.draft.outputs.id }}"
+            echo "Deleted the draft for v${VERSION}."
+          fi
+          title="Release v${VERSION} failed"
+          existing="$(gh issue list --state open --limit 100 --json title --jq '.[].title')"
+          if [[ $'\n'"$existing"$'\n' != *$'\n'"$title"$'\n'* ]]; then
+            gh issue create --title "$title" --body "A job failed while building v${VERSION}, so it was not published. No tag was made: the version is still free.
+
+          Run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}
+
+          Fix the cause, then use **Run workflow** on the Release workflow to try again."
           fi
