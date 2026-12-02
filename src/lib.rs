@@ -1,0 +1,12 @@
+//! kss as a library: the CLI (`src/main.rs`) and the desktop app (`kssui`)
+//! are two front ends on the same store, key and agent code, so they cannot
+//! drift apart.
+
+pub mod agent;
+pub mod crypto;
+pub mod edit;
+pub mod git;
+pub mod import;
+pub mod lockwatch;
+pub mod store;
+pub mod stores;

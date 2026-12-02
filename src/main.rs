@@ -1,21 +1,13 @@
 //! kss (KeepSecretsSafe): secrets, codes and notes kept age-encrypted in one
 //! local store, opened with a passphrase and locked again after a while.
 
-mod agent;
-mod crypto;
-mod edit;
-mod git;
-mod import;
-mod lockwatch;
-mod store;
-mod stores;
-
 use clap::{Parser, Subcommand};
-use crypto::{encrypt, recipient, Opener, RECIPIENT_FILE};
+use keepsecretssafe::crypto::{encrypt, recipient, Opener, RECIPIENT_FILE};
+use keepsecretssafe::store::{default_root, read, write_atomic, Store};
+use keepsecretssafe::{agent, crypto, edit, git, import, store, stores};
 use std::io::{IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use store::{default_root, read, write_atomic, Store};
 use zeroize::Zeroizing;
 
 #[derive(Parser, Debug)]
