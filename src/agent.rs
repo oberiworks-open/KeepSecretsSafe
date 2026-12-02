@@ -12,7 +12,8 @@
 //! 0700, socket 0600). The agent makes itself non-dumpable (no ptrace, no
 //! core dumps) and locks its memory, the key included, out of swap.
 
-use crate::crypto::{ask_and_open_key, decrypt_with, parse_key, Plain};
+use crate::crypto::{ask_and_open_key, decrypt_with, open_key_file, parse_key, Plain};
+use age::secrecy::SecretString;
 use age::Identity;
 use std::io::{Read, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -205,21 +206,50 @@ pub fn status() -> Result<Vec<String>, String> {
 /// `kss unlock`: ask for the passphrase here, open the store's key, then hand it
 /// to a background agent over a pipe (never a file).
 pub fn unlock(timeout: Option<&str>) -> Result<Vec<String>, String> {
-    use std::os::unix::process::CommandExt;
-    let after = lock_after(timeout)?;
+    // Fail before asking if there is nothing to unlock.
+    check_can_unlock(timeout)?;
+    start(ask_and_open_key()?, timeout)
+}
+
+/// Like `unlock`, with a passphrase the caller already has, for `kssui`.
+pub fn unlock_with(passphrase: SecretString, timeout: Option<&str>) -> Result<Vec<String>, String> {
+    check_can_unlock(timeout)?;
+    start(open_key_file(passphrase)?, timeout)
+}
+
+fn check_can_unlock(timeout: Option<&str>) -> Result<(), String> {
+    lock_after(timeout)?;
     if let Some(left) = remaining() {
         return Err(format!(
             "already unlocked (locks in {}); `kss lock` first to start again",
             human(left)
         ));
     }
-    check_socket_path(&socket_path()?)?;
-    let text = ask_and_open_key()?;
+    check_socket_path(&socket_path()?)
+}
+
+/// The `kss` that runs the agent. From `kss` itself that is this program; from
+/// another front end (`kssui`) it is the `kss` beside it, else the one on PATH.
+fn agent_program() -> Result<PathBuf, String> {
+    let me = std::env::current_exe().map_err(|e| format!("cannot find kss itself: {e}"))?;
+    if me.file_stem().is_some_and(|n| n == "kss") {
+        return Ok(me);
+    }
+    let beside = me.with_file_name("kss");
+    Ok(if beside.is_file() {
+        beside
+    } else {
+        PathBuf::from("kss")
+    })
+}
+
+fn start(text: Zeroizing<String>, timeout: Option<&str>) -> Result<Vec<String>, String> {
+    use std::os::unix::process::CommandExt;
+    let after = lock_after(timeout)?;
     parse_key(&text)?;
 
     let lock_at = now() + after.as_secs();
-    let exe = std::env::current_exe().map_err(|e| format!("cannot find kss itself: {e}"))?;
-    let mut command = Command::new(exe);
+    let mut command = Command::new(agent_program()?);
     command
         .args(["__agent", "--lock-at", &lock_at.to_string()])
         .stdin(Stdio::piped())
@@ -411,6 +441,12 @@ pub fn serve(lock_at: u64) -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_front_end_that_is_not_kss_starts_the_agent_through_kss() {
+        // The test binary is not called `kss` and has no `kss` beside it.
+        assert_eq!(agent_program().unwrap(), PathBuf::from("kss"));
+    }
 
     #[test]
     fn durations() {
