@@ -3,6 +3,12 @@
 All notable changes to this project are documented in this file,
 grouped by push and referenced by short commit SHA.
 
+## 2026-12-03 (df9de3a)
+
+### Features
+
+- release archives are named with their version (17e4366)
+
 ## 2026-12-03 (e182857)
 
 ### Features
