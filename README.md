@@ -18,14 +18,14 @@ into `kss`. There is no `age` program to install.
 cargo install --path .
 ```
 
-Or download `keepsecretssafe-<arch>-linux.tar.gz` from the
+Or download `keepsecretssafe-<version>-<arch>-linux.tar.gz` from the
 [releases](https://github.com/oberiworks-open/KeepSecretsSafe/releases). It
 holds `kss` and `kssui` of the same version, the release notes, `install.sh`
 and `uninstall.sh`:
 
 ```bash
-tar -xzf keepsecretssafe-x86_64-linux.tar.gz
-cd keepsecretssafe
+tar -xzf keepsecretssafe-<version>-x86_64-linux.tar.gz
+cd keepsecretssafe-<version>
 ./install.sh               # or: ./install.sh --bin-dir ~/bin
 ```
 

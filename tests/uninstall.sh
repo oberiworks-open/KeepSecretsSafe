@@ -20,11 +20,11 @@ check() {
 gone() { [ ! -e "$1" ]; }
 
 printf '#!/bin/sh\nexit 0\n' > "$work/fake"
-"$root/scripts/package-release.sh" x86_64 "$work/fake" "$work/fake" "$work/out" > /dev/null
+"$root/scripts/package-release.sh" 1.2.3 x86_64 "$work/fake" "$work/fake" "$work/out" > /dev/null
 (cd "$work/out" && sha256sum -c --quiet ./*.sha256)
 mkdir "$work/unpacked"
-tar -xzf "$work/out/keepsecretssafe-x86_64-linux.tar.gz" -C "$work/unpacked"
-bundle="$work/unpacked/keepsecretssafe"
+tar -xzf "$work/out/keepsecretssafe-1.2.3-x86_64-linux.tar.gz" -C "$work/unpacked"
+bundle="$work/unpacked/keepsecretssafe-1.2.3"
 for f in kss kssui install.sh uninstall.sh RELEASE_NOTES.md LICENSE README.md kssui.desktop kssui.png; do
   check "the bundle holds $f" test -f "$bundle/$f"
 done
