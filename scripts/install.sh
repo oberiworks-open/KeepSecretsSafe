@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+# Installs kss and kssui from the release archive, with kssui's launcher entry
+# and icon, which is also what gives its window an icon in the dock.
+#
+#   ./install.sh [--bin-dir DIR]
+#
+# Without --bin-dir: over the kss already on PATH, else ~/.local/bin.
+set -euo pipefail
+
+usage() { echo "usage: install.sh [--bin-dir DIR]"; }
+die() {
+  printf 'error: %s\n' "$1" >&2
+  exit 1
+}
+
+bin_dir=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --bin-dir)
+      [ -n "${2:-}" ] || die "--bin-dir needs a directory"
+      bin_dir="$2"
+      shift
+      ;;
+    -h | --help)
+      usage
+      exit 0
+      ;;
+    *) die "unknown argument: $1" ;;
+  esac
+  shift
+done
+
+here="$(cd "$(dirname "$0")" && pwd)"
+for f in kss kssui kssui.desktop kssui.png; do
+  [ -f "$here/$f" ] || die "$f is not beside this script: run it from the unpacked release archive"
+done
+
+if [ -z "$bin_dir" ]; then
+  found="$(command -v kss || true)"
+  cargo_bin="${CARGO_HOME:-$HOME/.cargo}/bin"
+  if [ -n "$found" ] && [ "$(dirname "$found")" != "$cargo_bin" ]; then
+    bin_dir="$(dirname "$found")"
+  else
+    bin_dir="$HOME/.local/bin"
+  fi
+fi
+mkdir -p "$bin_dir"
+bin_dir="$(cd "$bin_dir" && pwd)"
+# These would need escaping in the launcher entry.
+case "$bin_dir" in
+  *[\"\\\$\`%]*) die "$bin_dir: cannot write a launcher entry for a directory with that character in its name" ;;
+esac
+
+data="${XDG_DATA_HOME:-$HOME/.local/share}"
+
+# An agent started by the old kss would keep running; make it start afresh.
+if [ -x "$bin_dir/kss" ]; then
+  "$bin_dir/kss" lock > /dev/null 2>&1 || true
+fi
+
+install -m 755 "$here/kss" "$here/kssui" "$bin_dir/"
+mkdir -p "$data/applications" "$data/icons/hicolor/128x128/apps"
+install -m 644 "$here/kssui.png" "$data/icons/hicolor/128x128/apps/kssui.png"
+# The full path: the desktop session's PATH need not include bin_dir.
+while IFS= read -r line; do
+  case "$line" in
+    Exec=kssui*) line="Exec=\"$bin_dir/kssui\"${line#Exec=kssui}" ;;
+  esac
+  printf '%s\n' "$line"
+done < "$here/kssui.desktop" > "$data/applications/kssui.desktop"
+
+echo "Installed kss and kssui in $bin_dir, and KeepSecretsSafe in your launcher."
+echo "If kssui is running, quit it and start it again."
+case ":$PATH:" in
+  *":$bin_dir:"*) ;;
+  *) echo "note: $bin_dir is not on your PATH" ;;
+esac

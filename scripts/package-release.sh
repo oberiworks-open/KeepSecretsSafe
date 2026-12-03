@@ -22,7 +22,7 @@ mkdir -p "$dir" "$out"
 
 install -m 755 "$kss" "$dir/kss"
 install -m 755 "$kssui" "$dir/kssui"
-install -m 755 "$root/scripts/uninstall.sh" "$dir/uninstall.sh"
+install -m 755 "$root/scripts/install.sh" "$root/scripts/uninstall.sh" "$dir/"
 install -m 644 "$root/LICENSE" "$root/README.md" "$root/RELEASE_NOTES.md" \
   "$root/kssui/packaging/kssui.desktop" "$dir/"
 install -m 644 "$root/kssui/icons/128x128.png" "$dir/kssui.png"

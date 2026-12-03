@@ -33,7 +33,7 @@ jobs:
         run: cargo test --locked
       - name: Release notes check
         run: bash tests/check-release-notes.sh
-      - name: Release bundle and uninstall script
+      - name: Release bundle, install and uninstall scripts
         run: bash tests/uninstall.sh
 
   # kssui needs Tauri's system libraries and a Trunk build of its front end

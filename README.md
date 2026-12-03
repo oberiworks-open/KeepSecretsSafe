@@ -20,17 +20,17 @@ cargo install --path .
 
 Or download `keepsecretssafe-<arch>-linux.tar.gz` from the
 [releases](https://github.com/oberiworks-open/KeepSecretsSafe/releases). It
-holds `kss` and `kssui` of the same version, the release notes and
-`uninstall.sh`:
+holds `kss` and `kssui` of the same version, the release notes, `install.sh`
+and `uninstall.sh`:
 
 ```bash
 tar -xzf keepsecretssafe-x86_64-linux.tar.gz
 cd keepsecretssafe
-install -Dm755 -t ~/.local/bin kss kssui
-# optional: kssui in your launcher
-install -Dm644 -t ~/.local/share/applications kssui.desktop
-install -Dm644 kssui.png ~/.local/share/icons/hicolor/128x128/apps/kssui.png
+./install.sh               # or: ./install.sh --bin-dir ~/bin
 ```
+
+It installs over the `kss` already on your PATH, else into `~/.local/bin`, and
+adds kssui, with its padlock icon, to your launcher and dock.
 
 ## Uninstall
 

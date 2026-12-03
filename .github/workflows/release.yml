@@ -9,7 +9,7 @@ name: Release
 #      an issue is raised;
 #   2. drafts a GitHub release (no tag yet, and nobody can see it);
 #   3. builds kss and kssui together, for x86_64 and aarch64, and uploads one
-#      archive for each, holding both with the release notes and uninstall.sh,
+#      archive for each, holding both with the release notes, install.sh and uninstall.sh,
 #      so the two can never be different versions;
 #   4. publishes the draft, which creates the tag, only if both builds
 #      worked. If any failed, the draft is deleted and an issue is raised: no
