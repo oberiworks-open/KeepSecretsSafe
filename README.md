@@ -56,6 +56,10 @@ kssui --panel    # a small panel behind a tray icon
 kssui --version  # the same version as kss --version
 ```
 
+The window reopens at the size you left it, and in the same place on X11.
+Wayland does not let an application choose where its window goes. The panel is
+not affected.
+
 `kssui --panel` starts hidden. Use the tray icon's menu to show or hide the
 panel, see whether the store is locked, lock it, or quit. The panel hides on
 Esc or when you click elsewhere, and does not lock the store. A second
