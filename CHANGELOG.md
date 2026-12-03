@@ -3,6 +3,16 @@
 All notable changes to this project are documented in this file,
 grouped by push and referenced by short commit SHA.
 
+## 2026-12-03 (90bc5a4)
+
+### Features
+
+- one release archive with kss, kssui, the release notes and an uninstall script (84fc574)
+
+### Bug Fixes
+
+- kssui's Edit button works without Reveal, and Save and Cancel stay in sight (e27e03d)
+
 ## 2026-12-02 (19ca197)
 
 ### Bug Fixes
