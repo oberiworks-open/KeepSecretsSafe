@@ -1,19 +1,19 @@
 # KeepSecretsSafe
 
-## v0.7.0
+## v0.8.0
 
 ### Features
 
-- one release archive with kss, kssui, the release notes and an uninstall script
+- install.sh gives kssui a launcher entry and a padlock icon in the dock
+- kssui remembers its window's size and position
 
 ### Fixes
 
-- kssui's Edit button works without Reveal, and Save and Cancel stay in sight
+- the selected secret in kssui stays readable in dark mode
 
 
-### Downloads have changed
+### Installing
 
-The separate `kss-*` and `kssui-*` archives are replaced by one
-`keepsecretssafe-<arch>-linux.tar.gz`, holding both at the same version.
-Anything that downloads the old names needs updating. See the README for how to
-install and uninstall.
+Unpack `keepsecretssafe-<arch>-linux.tar.gz` and run `./install.sh` from the
+`keepsecretssafe` directory. Quit a running kssui first. On Wayland the window's
+size is remembered, but not its position.
