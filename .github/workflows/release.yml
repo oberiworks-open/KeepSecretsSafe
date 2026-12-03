@@ -177,7 +177,7 @@ jobs:
 
       - name: Package
         run: >-
-          scripts/package-release.sh "$ARCH"
+          scripts/package-release.sh "$VERSION" "$ARCH"
           "target/${ARCH}-unknown-linux-musl/release/kss"
           "target/${ARCH}-unknown-linux-gnu/release/kssui"
           dist
