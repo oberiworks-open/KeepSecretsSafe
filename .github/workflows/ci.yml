@@ -33,6 +33,8 @@ jobs:
         run: cargo test --locked
       - name: Release notes check
         run: bash tests/check-release-notes.sh
+      - name: Release bundle and uninstall script
+        run: bash tests/uninstall.sh
 
   # kssui needs Tauri's system libraries and a Trunk build of its front end
   # (the window's pages are embedded at compile time), so it has its own job.

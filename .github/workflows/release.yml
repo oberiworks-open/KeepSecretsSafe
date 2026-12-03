@@ -8,10 +8,10 @@ name: Release
 #      the same notes as the last release. If they are not, nothing is built and
 #      an issue is raised;
 #   2. drafts a GitHub release (no tag yet, and nobody can see it);
-#   3. builds kss (static musl) and kssui with its own kss (glibc, since the
-#      window needs WebKitGTK, which cannot be static), for x86_64 and aarch64,
-#      and uploads each archive to the draft;
-#   4. publishes the draft, which creates the tag, only if all four builds
+#   3. builds kss and kssui together, for x86_64 and aarch64, and uploads one
+#      archive for each, holding both with the release notes and uninstall.sh,
+#      so the two can never be different versions;
+#   4. publishes the draft, which creates the tag, only if both builds
 #      worked. If any failed, the draft is deleted and an issue is raised: no
 #      tag exists, so the version is still free.
 #
@@ -118,24 +118,24 @@ jobs:
 
   build:
     needs: [check, draft]
-    name: Build ${{ matrix.target }}
+    name: Build ${{ matrix.arch }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30
+    timeout-minutes: 45
     permissions:
       # write, to upload to the draft release
       contents: write
     env:
       VERSION: ${{ needs.check.outputs.version }}
       GH_TOKEN: ${{ github.token }}
+      ARCH: ${{ matrix.arch }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          # Linux binaries are static (musl), so they run on any distribution.
           - runner: ubuntu-24.04
-            target: x86_64-unknown-linux-musl
+            arch: x86_64
           - runner: ubuntu-24.04-arm
-            target: aarch64-unknown-linux-musl
+            arch: aarch64
     steps:
       - name: Checkout
         uses: lite-actions/git-checkout@90733d329cd6c632c7597660341002e1a1377c44 # v1.1.0
@@ -145,103 +145,42 @@ jobs:
       - name: Install Rust
         run: |
           rustup toolchain install stable --profile minimal
-          rustup target add "${{ matrix.target }}"
+          rustup target add "${ARCH}-unknown-linux-musl"
 
-      - name: Install musl tools
-        run: sudo apt-get update && sudo apt-get install -y musl-tools
-
-      - name: Build
-        # Cargo.toml's version is not bumped in commits; the release notes are
-        # the version, and build.rs reports it from KSS_RELEASE_VERSION.
-        env:
-          KSS_RELEASE_VERSION: ${{ env.VERSION }}
-        run: cargo build --release --locked --target "${{ matrix.target }}"
-
-      - name: Test the binary
+      - name: Install what kss and kssui need
         run: |
-          bin="target/${{ matrix.target }}/release/kss"
-          test "$("$bin" --version)" = "kss $VERSION"
-
-      - name: Package
-        run: |
-          mkdir dist
-          archive="kss-${{ matrix.target }}.tar.gz"
-          tar -czf "dist/$archive" -C "target/${{ matrix.target }}/release" kss \
-            -C "$GITHUB_WORKSPACE" LICENSE README.md
-          (cd dist && sha256sum "$archive" > "$archive.sha256")
-          cat "dist/$archive.sha256"
-
-      - name: Upload to the draft
-        run: |
-          for f in dist/*; do
-            scripts/upload-release-asset.sh "${{ needs.draft.outputs.id }}" "$f"
-          done
-
-  build-ui:
-    needs: [check, draft]
-    name: Build kssui ${{ matrix.target }}
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
-    permissions:
-      # write, to upload to the draft release
-      contents: write
-    env:
-      VERSION: ${{ needs.check.outputs.version }}
-      GH_TOKEN: ${{ github.token }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: ubuntu-24.04
-            target: x86_64-unknown-linux-gnu
-          - runner: ubuntu-24.04-arm
-            target: aarch64-unknown-linux-gnu
-    steps:
-      - name: Checkout
-        uses: lite-actions/git-checkout@90733d329cd6c632c7597660341002e1a1377c44 # v1.1.0
-        with:
-          persist-credentials: false
-
-      - name: Install Rust
-        run: rustup toolchain install stable --profile minimal
-
-      - name: Install what kssui needs
-        run: scripts/install-kssui-build-deps.sh
+          scripts/install-kssui-build-deps.sh
+          sudo apt-get install -y musl-tools
 
       - name: Build the front end
         working-directory: kssui/ui
         run: trunk build --release
 
+      # Cargo.toml's version is not bumped in commits; the release notes are
+      # the version, and build.rs reports it from KSS_RELEASE_VERSION.
+      # kss is static (musl), so it runs on any distribution; kssui is glibc,
+      # since the window needs WebKitGTK, which cannot be static.
       - name: Build
         env:
           KSS_RELEASE_VERSION: ${{ env.VERSION }}
-        run: >-
-          cargo build --release --locked
-          -p keepsecretssafe -p kssui
-          --target "${{ matrix.target }}"
+        run: |
+          cargo build --release --locked -p keepsecretssafe --target "${ARCH}-unknown-linux-musl"
+          cargo build --release --locked -p kssui --target "${ARCH}-unknown-linux-gnu"
 
       - name: Test the binaries
         run: |
-          dir="target/${{ matrix.target }}/release"
-          test "$("$dir/kss" --version)" = "kss $VERSION"
-          # kssui opens a window, so it cannot run here; at least check that it
-          # finds every library it links.
-          if ldd "$dir/kssui" | grep "not found"; then
-            echo "::error::kssui is missing a library"
-            exit 1
-          fi
+          kss="target/${ARCH}-unknown-linux-musl/release/kss"
+          kssui="target/${ARCH}-unknown-linux-gnu/release/kssui"
+          test "$("$kss" --version)" = "kss $VERSION"
+          # Answered before any window opens, so it works with no display.
+          test "$("$kssui" --version)" = "kssui $VERSION"
 
       - name: Package
-        run: |
-          dir="target/${{ matrix.target }}/release"
-          mkdir stage dist
-          cp "$dir/kss" "$dir/kssui" LICENSE README.md stage/
-          cp kssui/packaging/kssui.desktop stage/
-          cp kssui/icons/128x128.png stage/kssui.png
-          archive="kssui-${{ matrix.target }}.tar.gz"
-          tar -czf "dist/$archive" -C stage .
-          (cd dist && sha256sum "$archive" > "$archive.sha256")
-          cat "dist/$archive.sha256"
+        run: >-
+          scripts/package-release.sh "$ARCH"
+          "target/${ARCH}-unknown-linux-musl/release/kss"
+          "target/${ARCH}-unknown-linux-gnu/release/kssui"
+          dist
 
       - name: Upload to the draft
         run: |
@@ -250,7 +189,7 @@ jobs:
           done
 
   publish:
-    needs: [check, draft, build, build-ui]
+    needs: [check, draft, build]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -268,12 +207,11 @@ jobs:
           echo "Published v${VERSION}: ${url}"
 
   cleanup:
-    needs: [check, draft, build, build-ui, publish]
+    needs: [check, draft, build, publish]
     # A build or the publish failed after the draft was made.
     if: >-
       always() && needs.draft.result == 'success'
-      && (needs.build.result != 'success' || needs.build-ui.result != 'success'
-      || needs.publish.result != 'success')
+      && (needs.build.result != 'success' || needs.publish.result != 'success')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
