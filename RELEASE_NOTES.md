@@ -1,7 +1,19 @@
 # KeepSecretsSafe
 
-## v0.6.1
+## v0.7.0
+
+### Features
+
+- one release archive with kss, kssui, the release notes and an uninstall script
 
 ### Fixes
 
-- **kssui could not be unlocked.** The passphrase screen was rebuilt every second, so it flashed and emptied what you had typed. It now stays put. The unlocked screen had the same fault and no longer loses your selected secret or an edit in progress.
+- kssui's Edit button works without Reveal, and Save and Cancel stay in sight
+
+
+### Downloads have changed
+
+The separate `kss-*` and `kssui-*` archives are replaced by one
+`keepsecretssafe-<arch>-linux.tar.gz`, holding both at the same version.
+Anything that downloads the old names needs updating. See the README for how to
+install and uninstall.
