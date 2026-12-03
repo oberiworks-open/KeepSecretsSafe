@@ -3,6 +3,17 @@
 All notable changes to this project are documented in this file,
 grouped by push and referenced by short commit SHA.
 
+## 2026-12-03 (e182857)
+
+### Features
+
+- install.sh gives kssui a launcher entry and a padlock icon in the dock (7f93319)
+- kssui remembers its window's size and position (27daddd)
+
+### Bug Fixes
+
+- the selected secret in kssui stays readable in dark mode (b851354)
+
 ## 2026-12-03 (90bc5a4)
 
 ### Features
