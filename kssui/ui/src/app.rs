@@ -134,6 +134,15 @@ enum Pane {
     Rename(String),
 }
 
+/// The open editor's Save and Cancel, which the header shows beside "Lock now"
+/// so that they stay in sight however small the window is.
+#[derive(Clone, Copy)]
+struct EditorActions {
+    save: Callback<()>,
+    cancel: Callback<()>,
+    busy: RwSignal<bool>,
+}
+
 /// Shows what the store said happened, for a few seconds.
 fn tell(notice: RwSignal<Option<String>>, lines: Vec<String>) {
     if lines.is_empty() {
@@ -151,6 +160,7 @@ fn Open(status: RwSignal<Status>) -> impl IntoView {
     let pane = RwSignal::new(Pane::Empty);
     let problem = RwSignal::new(None::<String>);
     let notice = RwSignal::new(None::<String>);
+    let actions = RwSignal::new(None::<EditorActions>);
 
     let reload = Callback::new(move |_: ()| {
         spawn_local(async move {
@@ -183,20 +193,40 @@ fn Open(status: RwSignal<Status>) -> impl IntoView {
 
     view! {
         <header class="flex items-center gap-3 border-b border-slate-200 px-4 py-2 dark:border-slate-700">
-            <h1 class="font-semibold">"KeepSecretsSafe"</h1>
-            <span class="text-sm text-slate-500 dark:text-slate-400">
+            <h1 class="min-w-0 truncate font-semibold">"KeepSecretsSafe"</h1>
+            <span class="whitespace-nowrap text-sm text-slate-500 dark:text-slate-400">
                 {move || format!("locks in {}", status.get().countdown())}
             </span>
             {move || {
                 notice
                     .get()
                     .map(|n| {
-                        view! { <span class="truncate text-sm text-emerald-600 dark:text-emerald-400">{n}</span> }
+                        view! { <span class="min-w-0 truncate text-sm text-emerald-600 dark:text-emerald-400">{n}</span> }
                     })
             }}
-            <button class=format!("ml-auto {BTN}") on:click=lock_now>
-                "Lock now"
-            </button>
+            <div class="ml-auto flex shrink-0 gap-2">
+                {move || {
+                    actions
+                        .get()
+                        .map(|a| {
+                            view! {
+                                <button
+                                    class=PRIMARY
+                                    disabled=move || a.busy.get()
+                                    on:click=move |_| a.save.run(())
+                                >
+                                    "Save"
+                                </button>
+                                <button class=BTN on:click=move |_| a.cancel.run(())>
+                                    "Cancel"
+                                </button>
+                            }
+                        })
+                }}
+                <button class=format!("whitespace-nowrap {BTN}") on:click=lock_now>
+                    "Lock now"
+                </button>
+            </div>
         </header>
         <div class="flex min-h-0 flex-1">
             <nav class="flex w-72 min-h-0 flex-col gap-2 border-r border-slate-200 p-3 dark:border-slate-700">
@@ -247,10 +277,10 @@ fn Open(status: RwSignal<Status>) -> impl IntoView {
                     }
                     Pane::View(name) => view! { <Secret name pane reload notice /> }.into_any(),
                     Pane::New => {
-                        view! { <Editor original=None pane reload notice /> }.into_any()
+                        view! { <Editor original=None pane reload notice actions /> }.into_any()
                     }
                     Pane::Edit(name, text) => {
-                        view! { <Editor original=Some((name, text)) pane reload notice /> }.into_any()
+                        view! { <Editor original=Some((name, text)) pane reload notice actions /> }.into_any()
                     }
                     Pane::Rename(name) => view! { <RenameForm name pane reload notice /> }.into_any(),
                 }}
@@ -287,12 +317,28 @@ fn Secret(
         });
     };
 
-    // Editing needs the text, so it is only offered once the secret is shown.
-    let editable = move || matches!(contents.get(), Some(Ok(Shown::Text(_))));
+    // Editing needs the text, so fetch it first if it is not already shown.
     let edit = move |_| {
-        if let Some(Ok(Shown::Text(text))) = contents.get() {
-            pane.set(Pane::Edit(name.get_value(), text));
-        }
+        let name = name.get_value();
+        let have = contents.get_untracked();
+        spawn_local(async move {
+            let got = match have {
+                Some(Ok(shown)) => Ok(shown),
+                _ => api::show(&name).await,
+            };
+            // Another secret may have been chosen while this one was fetched.
+            if pane.try_get_untracked() != Some(Pane::View(name.clone())) {
+                return;
+            }
+            match got {
+                Ok(Shown::Text(text)) => pane.set(Pane::Edit(name, text)),
+                // Say why it cannot be edited.
+                other => {
+                    contents.set(Some(other));
+                    revealed.set(true);
+                }
+            }
+        });
     };
 
     let delete = Callback::new(move |_: ()| {
@@ -315,7 +361,7 @@ fn Secret(
             <button class=BTN on:click=reveal>
                 {move || if revealed.get() { "Hide" } else { "Reveal" }}
             </button>
-            <button class=BTN disabled=move || !editable() on:click=edit title="Reveal it first">
+            <button class=BTN on:click=edit>
                 "Edit"
             </button>
             <button class=BTN on:click=move |_| pane.set(Pane::Rename(name.get_value()))>
@@ -377,6 +423,7 @@ fn Editor(
     pane: RwSignal<Pane>,
     reload: Callback<()>,
     notice: RwSignal<Option<String>>,
+    actions: RwSignal<Option<EditorActions>>,
 ) -> impl IntoView {
     let editing = original.is_some();
     let (first_name, first_text) = original.clone().unwrap_or_default();
@@ -386,7 +433,7 @@ fn Editor(
     let busy = RwSignal::new(false);
     let confirming = RwSignal::new(false);
 
-    let save = Callback::new(move |_: ()| {
+    let write = Callback::new(move |_: ()| {
         confirming.set(false);
         busy.set(true);
         error.set(None);
@@ -410,28 +457,28 @@ fn Editor(
     });
 
     // Updating replaces what is there, so it asks first; a new secret does not.
-    let click_save = move |_| {
+    let save = Callback::new(move |_: ()| {
         if editing {
             confirming.set(true);
         } else {
-            save.run(());
+            write.run(());
         }
-    };
+    });
 
-    let back = {
-        let first_name = first_name.clone();
-        move |_| {
-            pane.set(if editing {
-                Pane::View(first_name.clone())
-            } else {
-                Pane::Empty
-            })
-        }
-    };
+    let cancel = Callback::new(move |_: ()| {
+        pane.set(if editing {
+            Pane::View(first_name.clone())
+        } else {
+            Pane::Empty
+        })
+    });
+
+    actions.set(Some(EditorActions { save, cancel, busy }));
+    on_cleanup(move || actions.set(None));
 
     view! {
-        <h2 class="mb-3 text-lg font-semibold">{if editing { "Edit secret" } else { "New secret" }}</h2>
-        <div class="flex max-w-2xl flex-col gap-3">
+        <div class="flex h-full max-w-2xl flex-col gap-3">
+            <h2 class="text-lg font-semibold">{if editing { "Edit secret" } else { "New secret" }}</h2>
             <input
                 class=FIELD
                 placeholder="Name, such as notes/servers"
@@ -439,22 +486,14 @@ fn Editor(
                 prop:value=move || name.get()
                 on:input:target=move |ev| name.set(ev.target().value())
             />
+            {move || error.get().map(|e| view! { <p class=ERROR>{e}</p> })}
             <textarea
-                class="h-64 w-full rounded border border-slate-300 bg-white px-3 py-2 font-mono text-sm dark:border-slate-600 dark:bg-slate-800"
+                class="min-h-24 w-full flex-1 resize-none rounded border border-slate-300 bg-white px-3 py-2 font-mono text-sm dark:border-slate-600 dark:bg-slate-800"
                 spellcheck="false"
                 autocomplete="off"
                 prop:value=move || text.get()
                 on:input:target=move |ev| text.set(ev.target().value())
             ></textarea>
-            {move || error.get().map(|e| view! { <p class=ERROR>{e}</p> })}
-            <div class="flex gap-2">
-                <button class=PRIMARY disabled=move || busy.get() on:click=click_save>
-                    "Save"
-                </button>
-                <button class=BTN on:click=back>
-                    "Cancel"
-                </button>
-            </div>
         </div>
         {move || {
             confirming
@@ -465,7 +504,7 @@ fn Editor(
                             message=format!("Replace what is in '{}' with this text?", name.get())
                             label="Replace"
                             danger=false
-                            on_yes=save
+                            on_yes=write
                             on_no=Callback::new(move |_| confirming.set(false))
                         />
                     }
