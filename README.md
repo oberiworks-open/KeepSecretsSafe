@@ -18,8 +18,30 @@ into `kss`. There is no `age` program to install.
 cargo install --path .
 ```
 
-Or download a Linux binary from the
-[releases](https://github.com/oberiworks-open/KeepSecretsSafe/releases).
+Or download `keepsecretssafe-<arch>-linux.tar.gz` from the
+[releases](https://github.com/oberiworks-open/KeepSecretsSafe/releases). It
+holds `kss` and `kssui` of the same version, the release notes and
+`uninstall.sh`:
+
+```bash
+tar -xzf keepsecretssafe-x86_64-linux.tar.gz
+cd keepsecretssafe
+install -Dm755 -t ~/.local/bin kss kssui
+# optional: kssui in your launcher
+install -Dm644 -t ~/.local/share/applications kssui.desktop
+install -Dm644 kssui.png ~/.local/share/icons/hicolor/128x128/apps/kssui.png
+```
+
+## Uninstall
+
+```bash
+./uninstall.sh --dry-run   # list what would go
+./uninstall.sh             # or: ./uninstall.sh --bin-dir ~/.local/bin
+```
+
+It removes `kss`, `kssui`, the launcher entry and the icon, and keeps your
+store, key and settings. For a copy installed with `cargo install`, use
+`cargo uninstall keepsecretssafe kssui`.
 
 ## kssui, the desktop window
 
@@ -44,9 +66,8 @@ Without a tray, `kssui --panel` opens the ordinary window instead. On Linux a
 tray icon can only show a menu, not react to a click, so the panel is shown
 from the menu.
 
-`kssui` starts the unlock agent through `kss`, so keep the two together: the
-release archive `kssui-<target>.tar.gz` holds both, with a `kssui.desktop` and
-icon for your launcher. From source (needs the Tauri system libraries for
+`kssui` starts the unlock agent through `kss`, so keep the two together and
+on the same version: the release archive holds both. From source (needs the Tauri system libraries for
 your distribution, and [Trunk](https://trunkrs.dev)):
 
 ```bash
