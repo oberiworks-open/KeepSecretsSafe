@@ -58,7 +58,7 @@ A release is made by committing `RELEASE_NOTES.md` to `main`:
 3. The **Release** workflow starts. It refuses, and opens an issue, if the notes
    are missing, say nothing changed, or carry a version that is already
    released. Otherwise it builds `kss` and `kssui` for x86_64 and aarch64, one
-   archive for each with both, the release notes and `uninstall.sh`, and
+   archive for each with both, the release notes, `install.sh` and `uninstall.sh`, and
    publishes the release only if every build works. If one fails, nothing is
    published, no tag is made, and an issue is opened: fix it and use "Run
    workflow" on Release to try again.

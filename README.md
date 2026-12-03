@@ -20,17 +20,17 @@ cargo install --path .
 
 Or download `keepsecretssafe-<arch>-linux.tar.gz` from the
 [releases](https://github.com/oberiworks-open/KeepSecretsSafe/releases). It
-holds `kss` and `kssui` of the same version, the release notes and
-`uninstall.sh`:
+holds `kss` and `kssui` of the same version, the release notes, `install.sh`
+and `uninstall.sh`:
 
 ```bash
 tar -xzf keepsecretssafe-x86_64-linux.tar.gz
 cd keepsecretssafe
-install -Dm755 -t ~/.local/bin kss kssui
-# optional: kssui in your launcher
-install -Dm644 -t ~/.local/share/applications kssui.desktop
-install -Dm644 kssui.png ~/.local/share/icons/hicolor/128x128/apps/kssui.png
+./install.sh               # or: ./install.sh --bin-dir ~/bin
 ```
+
+It installs over the `kss` already on your PATH, else into `~/.local/bin`, and
+adds kssui, with its padlock icon, to your launcher and dock.
 
 ## Uninstall
 
@@ -55,6 +55,10 @@ kssui            # an ordinary window
 kssui --panel    # a small panel behind a tray icon
 kssui --version  # the same version as kss --version
 ```
+
+The window reopens at the size you left it, and in the same place on X11.
+Wayland does not let an application choose where its window goes. The panel is
+not affected.
 
 `kssui --panel` starts hidden. Use the tray icon's menu to show or hide the
 panel, see whether the store is locked, lock it, or quit. The panel hides on

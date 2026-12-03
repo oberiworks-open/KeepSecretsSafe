@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tests scripts/uninstall.sh and scripts/package-release.sh in a throwaway home.
+# Tests the install, uninstall and packaging scripts in a throwaway home.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -25,7 +25,7 @@ printf '#!/bin/sh\nexit 0\n' > "$work/fake"
 mkdir "$work/unpacked"
 tar -xzf "$work/out/keepsecretssafe-x86_64-linux.tar.gz" -C "$work/unpacked"
 bundle="$work/unpacked/keepsecretssafe"
-for f in kss kssui uninstall.sh RELEASE_NOTES.md LICENSE README.md kssui.desktop kssui.png; do
+for f in kss kssui install.sh uninstall.sh RELEASE_NOTES.md LICENSE README.md kssui.desktop kssui.png; do
   check "the bundle holds $f" test -f "$bundle/$f"
 done
 
@@ -55,6 +55,20 @@ check "the store is kept" test -f "$share/keepsecretssafe/a.age"
 check "the key is kept" test -f "$home/.config/keepsecretssafe/identity"
 check "other programs are kept" test -f "$bin/other"
 check "running it again is fine" run --bin-dir "$bin"
+
+runi() {
+  env -u XDG_DATA_HOME -u CARGO_HOME HOME="$home" PATH="/usr/bin:/bin" "$bundle/install.sh" "$@" > /dev/null
+}
+entry="$share/applications/kssui.desktop"
+check "install with nothing on PATH works" runi
+check "it installs to ~/.local/bin" test -x "$home/.local/bin/kssui"
+check "the launcher runs that copy" grep -qx "Exec=\"$home/.local/bin/kssui\"" "$entry"
+check "so does the panel action" grep -qx "Exec=\"$home/.local/bin/kssui\" --panel" "$entry"
+check "the icon is installed" test -f "$share/icons/hicolor/128x128/apps/kssui.png"
+check "install takes a directory" runi --bin-dir "$bin"
+check "and installs there" test -x "$bin/kss"
+run --bin-dir "$bin"
+check "uninstall removes the icon" gone "$share/icons/hicolor/128x128/apps/kssui.png"
 
 mkdir -p "$home/.cargo/bin"
 touch "$home/.cargo/bin/kss"

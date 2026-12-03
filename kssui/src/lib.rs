@@ -10,6 +10,7 @@ mod commands;
 mod panel;
 
 use tauri::Manager;
+use tauri_plugin_window_state::StateFlags;
 
 /// Whether `--panel` was given. Managed as state so commands can read it.
 pub struct PanelMode(pub bool);
@@ -43,12 +44,23 @@ pub fn run() {
         return;
     }
     let panel = args.iter().any(|a| a == "--panel");
-    tauri::Builder::default()
+    let mut builder = tauri::Builder::default()
         // A second `kssui` raises the one that is running instead of starting
         // another that would hold the same store open twice.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             panel::show(app);
-        }))
+        }));
+    // The window comes back at the size and place it was left. Not the panel,
+    // which has a size of its own and must not overwrite the window's; and not
+    // whether it was visible, which `setup` below decides.
+    if !panel {
+        builder = builder.plugin(
+            tauri_plugin_window_state::Builder::new()
+                .with_state_flags(StateFlags::SIZE | StateFlags::POSITION | StateFlags::MAXIMIZED)
+                .build(),
+        );
+    }
+    builder
         .manage(PanelMode(panel))
         .invoke_handler(tauri::generate_handler![
             commands::status,

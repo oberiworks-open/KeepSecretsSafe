@@ -4,6 +4,7 @@ Name=KeepSecretsSafe
 Comment=Open your kss secrets store
 Exec=kssui
 Icon=kssui
+StartupWMClass=kssui
 Terminal=false
 Categories=System;Security;
 Actions=panel;

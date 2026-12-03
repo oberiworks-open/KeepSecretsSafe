@@ -252,11 +252,10 @@ fn Open(status: RwSignal<Status>) -> impl IntoView {
                             view! {
                                 <li>
                                     <button
-                                        class="w-full truncate rounded px-2 py-1 text-left hover:bg-slate-100 dark:hover:bg-slate-800"
-                                        class=(
-                                            "bg-slate-100",
-                                            move || pane.get() == Pane::View(current.clone()),
-                                        )
+                                        class="w-full truncate rounded px-2 py-1 text-left hover:bg-slate-100 aria-[current=true]:bg-indigo-100 dark:hover:bg-slate-800 dark:aria-[current=true]:bg-slate-700"
+                                        aria-current=move || {
+                                            (pane.get() == Pane::View(current.clone())).then_some("true")
+                                        }
                                         on:click=move |_| pane.set(Pane::View(pick.clone()))
                                     >
                                         {label}
