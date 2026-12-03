@@ -3,6 +3,16 @@
 All notable changes to this project are documented in this file,
 grouped by push and referenced by short commit SHA.
 
+## 2026-12-02 (19ca197)
+
+### Bug Fixes
+
+- kssui no longer rebuilds its screen every second, which emptied the passphrase box (7e9e1de)
+
+### Other Changes
+
+- name the release notes branch release/X-Y-Z, not with dots (962c350)
+
 ## 2026-12-02 (c5c6186)
 
 ### Features
