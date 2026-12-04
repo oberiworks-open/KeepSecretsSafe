@@ -80,7 +80,7 @@ if [ -d "$hicolor" ]; then
   fi
 fi
 
-echo "Installed kss and kssui in $bin_dir, and KeepSecretsSafe in your launcher."
+echo "Installed kss and kssui in $bin_dir, and Keep Secrets Safe in your launcher."
 echo "If kssui is running, quit it and start it again."
 case ":$PATH:" in
   *":$bin_dir:"*) ;;
