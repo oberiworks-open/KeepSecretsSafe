@@ -1,13 +1,9 @@
 # KeepSecretsSafe
 
-## v0.10.0
+## v0.10.1
 
-### Features
+### Fixes
 
-- kssui has colour themes: Light, Dark, High contrast and Follow system
+- kssui's boxes have labels, its confirmation is a real dialog, and messages are announced
+- kssui's Light theme uses a darker sky blue, with WCAG contrast
 
-### The window now opens in Light
-
-kssui no longer follows your system's light or dark setting by itself. To keep
-that, choose "Follow system" from the theme picker, at the foot of the list or
-on the locked screen.
