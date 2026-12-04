@@ -3,6 +3,12 @@
 All notable changes to this project are documented in this file,
 grouped by push and referenced by short commit SHA.
 
+## 2026-12-04 (cec79d9)
+
+### Bug Fixes
+
+- install.sh refreshes the icon cache, so kssui's padlock shows in the dock (a8b8270)
+
 ## 2026-12-03 (df9de3a)
 
 ### Features

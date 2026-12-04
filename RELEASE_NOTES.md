@@ -1,13 +1,8 @@
 # KeepSecretsSafe
 
-## v0.9.0
+## v0.9.1
 
-### Features
+### Fixes
 
-- release archives are named with their version
+- install.sh refreshes the icon cache, so kssui's padlock shows in the dock
 
-### Downloads have been renamed
-
-The archive is now `keepsecretssafe-<version>-<arch>-linux.tar.gz` and unpacks
-to `keepsecretssafe-<version>/`. Anything that downloads the old name needs
-updating. To install, run `./install.sh` from that directory.
