@@ -5,6 +5,8 @@ use crate::api;
 use kssui_model::{Shown, Status, Theme};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
+use leptos::wasm_bindgen::JsCast;
+use leptos::web_sys;
 use std::time::Duration;
 
 /// Whether a confirmation is on screen, so Esc answers it rather than hiding
@@ -150,10 +152,11 @@ fn Locked(status: RwSignal<Status>) -> impl IntoView {
         <form class="m-auto w-80 flex flex-col gap-3" on:submit=submit>
             <h1 class="text-xl font-semibold">"KeepSecretsSafe"</h1>
             <p class="text-sm text-muted">"The store is locked."</p>
+            <label for="passphrase" class="text-sm font-medium">"Passphrase"</label>
             <input
+                id="passphrase"
                 type="password"
                 autocomplete="off"
-                placeholder="Passphrase"
                 class="rounded border border-control bg-surface px-3 py-2"
                 prop:value=move || passphrase.get()
                 on:input:target=move |ev| passphrase.set(ev.target().value())
@@ -165,7 +168,7 @@ fn Locked(status: RwSignal<Status>) -> impl IntoView {
             >
                 {move || if busy.get() { "Unlocking…" } else { "Unlock" }}
             </button>
-            {move || error.get().map(|e| view! { <p class=ERROR>{e}</p> })}
+            {move || error.get().map(|e| view! { <p class=ERROR role="alert">{e}</p> })}
             <ThemePicker theme />
         </form>
     }
@@ -253,13 +256,10 @@ fn Open(status: RwSignal<Status>) -> impl IntoView {
             <span class="whitespace-nowrap text-sm text-muted">
                 {move || format!("locks in {}", status.get().countdown())}
             </span>
-            {move || {
-                notice
-                    .get()
-                    .map(|n| {
-                        view! { <span class="min-w-0 truncate text-sm text-ok">{n}</span> }
-                    })
-            }}
+            // Always there, so that what is put in it is announced.
+            <span role="status" class="min-w-0 truncate text-sm text-ok">
+                {move || notice.get()}
+            </span>
             <div class="ml-auto flex shrink-0 gap-2">
                 {move || {
                     actions
@@ -289,6 +289,7 @@ fn Open(status: RwSignal<Status>) -> impl IntoView {
                 <div class="flex gap-2">
                     <input
                         type="search"
+                        aria-label="Search secrets"
                         placeholder="Search"
                         class=FIELD
                         prop:value=move || filter.get()
@@ -298,7 +299,7 @@ fn Open(status: RwSignal<Status>) -> impl IntoView {
                         "New"
                     </button>
                 </div>
-                {move || problem.get().map(|e| view! { <p class=ERROR>{e}</p> })}
+                {move || problem.get().map(|e| view! { <p class=ERROR role="alert">{e}</p> })}
                 <ul class="min-h-0 flex-1 overflow-y-auto">
                     <For each=shown key=|n| n.clone() let:name>
                         {
@@ -427,7 +428,7 @@ fn Secret(
                 "Delete"
             </button>
         </div>
-        {move || error.get().map(|e| view! { <p class=ERROR>{e}</p> })}
+        {move || error.get().map(|e| view! { <p class=ERROR role="alert">{e}</p> })}
         {move || {
             contents
                 .get()
@@ -448,7 +449,7 @@ fn Secret(
                         }
                             .into_any()
                     }
-                    Err(e) => view! { <p class=ERROR>{e}</p> }.into_any(),
+                    Err(e) => view! { <p class=ERROR role="alert">{e}</p> }.into_any(),
                 })
         }}
         {move || {
@@ -535,15 +536,19 @@ fn Editor(
     view! {
         <div class="flex h-full max-w-2xl flex-col gap-3">
             <h2 class="text-lg font-semibold">{if editing { "Edit secret" } else { "New secret" }}</h2>
+            <label for="secret-name" class="-mb-2 text-sm font-medium">"Name"</label>
             <input
+                id="secret-name"
                 class=FIELD
-                placeholder="Name, such as notes/servers"
+                placeholder="Such as notes/servers"
                 disabled=editing
                 prop:value=move || name.get()
                 on:input:target=move |ev| name.set(ev.target().value())
             />
-            {move || error.get().map(|e| view! { <p class=ERROR>{e}</p> })}
+            {move || error.get().map(|e| view! { <p class=ERROR role="alert">{e}</p> })}
+            <label for="secret-text" class="-mb-2 text-sm font-medium">"Contents"</label>
             <textarea
+                id="secret-text"
                 class="min-h-24 w-full flex-1 resize-none rounded border border-control bg-surface px-3 py-2 font-mono text-sm"
                 spellcheck="false"
                 autocomplete="off"
@@ -599,12 +604,14 @@ fn RenameForm(
     view! {
         <h2 class="mb-3 text-lg font-semibold">"Rename secret"</h2>
         <form class="flex max-w-2xl flex-col gap-3" on:submit=go>
+            <label for="new-name" class="-mb-2 text-sm font-medium">"New name"</label>
             <input
+                id="new-name"
                 class=FIELD
                 prop:value=move || to.get()
                 on:input:target=move |ev| to.set(ev.target().value())
             />
-            {move || error.get().map(|e| view! { <p class=ERROR>{e}</p> })}
+            {move || error.get().map(|e| view! { <p class=ERROR role="alert">{e}</p> })}
             <div class="flex gap-2">
                 <button type="submit" class=PRIMARY>
                     "Rename"
@@ -622,6 +629,9 @@ fn RenameForm(
 }
 
 /// A question that blocks the window until it is answered. Esc says no.
+///
+/// Focus moves to "Cancel", stays between the two buttons, and goes back to
+/// where it was once the question is answered.
 #[component]
 fn Confirm(
     message: String,
@@ -641,15 +651,68 @@ fn Confirm(
     open.set(true);
     on_cleanup(move || open.set(false));
 
+    let before = StoredValue::new_local(
+        document()
+            .active_element()
+            .and_then(|e| e.dyn_into::<web_sys::HtmlElement>().ok()),
+    );
+    on_cleanup(move || {
+        if let Some(Some(element)) = before.try_get_value() {
+            // Once the page has settled: what had focus may be gone by then,
+            // and then this does nothing.
+            set_timeout(
+                move || {
+                    let _ = element.focus();
+                },
+                Duration::ZERO,
+            );
+        }
+    });
+
+    let no = NodeRef::<leptos::html::Button>::new();
+    let yes = NodeRef::<leptos::html::Button>::new();
+    // The safe answer is the one under the Enter key.
+    Effect::new(move |_| {
+        if let Some(button) = no.get() {
+            let _ = button.focus();
+        }
+    });
+    // There are only two places to be, so Tab and Shift+Tab both swap them.
+    let keep_focus = move |ev: leptos::ev::KeyboardEvent| {
+        if ev.key() != "Tab" {
+            return;
+        }
+        ev.prevent_default();
+        let (Some(no), Some(yes)) = (no.get_untracked(), yes.get_untracked()) else {
+            return;
+        };
+        let on_no_button = document()
+            .active_element()
+            .is_some_and(|e| e.is_same_node(Some(&no)));
+        let _ = if on_no_button {
+            yes.focus()
+        } else {
+            no.focus()
+        };
+    };
+
     view! {
         <div class="fixed inset-0 z-10 flex items-center justify-center bg-black/50">
-            <div class="w-96 max-w-[90vw] rounded-lg border border-divider bg-surface p-4 shadow-xl">
-                <p class="mb-4">{message}</p>
+            <div
+                role="alertdialog"
+                aria-modal="true"
+                aria-label=label
+                aria-describedby="confirm-message"
+                class="w-96 max-w-[90vw] rounded-lg border border-divider bg-surface p-4 text-fg shadow-xl"
+                on:keydown=keep_focus
+            >
+                <p id="confirm-message" class="mb-4">{message}</p>
                 <div class="flex justify-end gap-2">
-                    <button class=BTN on:click=move |_| on_no.run(())>
+                    <button node_ref=no class=BTN on:click=move |_| on_no.run(())>
                         "Cancel"
                     </button>
                     <button
+                        node_ref=yes
                         class=if danger { DANGER } else { PRIMARY }
                         on:click=move |_| on_yes.run(())
                     >
