@@ -3,6 +3,16 @@
 All notable changes to this project are documented in this file,
 grouped by push and referenced by short commit SHA.
 
+## 2026-12-04 (df119fd)
+
+### Features
+
+- choose a store in kssui, before or after unlocking (8e0e4ca)
+
+### Bug Fixes
+
+- kssui opens the store KSS_STORE names (42e9fe2)
+
 ## 2026-12-04 (bb95ccd)
 
 ### Bug Fixes

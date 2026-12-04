@@ -1,9 +1,12 @@
 # KeepSecretsSafe
 
-## v0.10.2
+## v0.11.0
+
+### Features
+
+- choose a store in kssui, before or after unlocking
 
 ### Fixes
 
-- kssui's theme choice is readable: buttons in place of the dropdown
-- kssui's start page matches the header and sidebar
+- kssui opens the store KSS_STORE names
 
