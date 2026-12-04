@@ -69,6 +69,17 @@ while IFS= read -r line; do
   printf '%s\n' "$line"
 done < "$here/kssui.desktop" > "$data/applications/kssui.desktop"
 
+# An icon cache older than an icon makes the desktop miss it: GTK believes the
+# cache unless the theme's own directory is newer, which adding a file further
+# down does not make it.
+hicolor="$data/icons/hicolor"
+if [ -d "$hicolor" ]; then
+  touch "$hicolor"
+  if [ -f "$hicolor/icon-theme.cache" ] && command -v gtk-update-icon-cache > /dev/null; then
+    gtk-update-icon-cache -f -t -q "$hicolor" || echo "note: could not rebuild the icon cache in $hicolor"
+  fi
+fi
+
 echo "Installed kss and kssui in $bin_dir, and KeepSecretsSafe in your launcher."
 echo "If kssui is running, quit it and start it again."
 case ":$PATH:" in

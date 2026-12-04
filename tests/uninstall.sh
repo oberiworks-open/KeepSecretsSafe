@@ -60,7 +60,23 @@ runi() {
   env -u XDG_DATA_HOME -u CARGO_HOME HOME="$home" PATH="/usr/bin:/bin" "$bundle/install.sh" "$@" > /dev/null
 }
 entry="$share/applications/kssui.desktop"
+# A cache from before kssui, as another application's installer leaves behind.
+hicolor="$share/icons/hicolor"
+mkdir -p "$hicolor/128x128/apps"
+touch "$hicolor/128x128/apps/other.png"
+if command -v gtk-update-icon-cache > /dev/null; then
+  gtk-update-icon-cache -f -t -q "$hicolor"
+else
+  touch "$hicolor/icon-theme.cache"
+fi
+touch -d '2020-01-01' "$hicolor/icon-theme.cache" "$hicolor"
+# GTK ignores a cache older than the theme directory; a rebuilt one lists kssui.
+cache_sees_kssui() {
+  [ "$hicolor" -nt "$hicolor/icon-theme.cache" ] || grep -qa kssui "$hicolor/icon-theme.cache"
+}
+
 check "install with nothing on PATH works" runi
+check "a stale icon cache does not hide the icon" cache_sees_kssui
 check "it installs to ~/.local/bin" test -x "$home/.local/bin/kssui"
 check "the launcher runs that copy" grep -qx "Exec=\"$home/.local/bin/kssui\"" "$entry"
 check "so does the panel action" grep -qx "Exec=\"$home/.local/bin/kssui\" --panel" "$entry"
