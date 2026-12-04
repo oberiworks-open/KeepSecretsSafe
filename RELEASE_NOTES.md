@@ -1,12 +1,13 @@
 # KeepSecretsSafe
 
-## v0.11.0
+## v0.12.0
 
 ### Features
 
-- choose a store in kssui, before or after unlocking
+- kssui picks the store from a drop-down at unlock, and is called Keep Secrets Safe
 
-### Fixes
+### Changing store now means locking first
 
-- kssui opens the store KSS_STORE names
-
+In kssui the store is chosen on the locked screen only. To change it, press
+"Lock now", choose another and unlock. Run `install.sh` to see the new name,
+Keep Secrets Safe, in your launcher.
