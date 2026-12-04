@@ -71,6 +71,15 @@ for f in "${files[@]}"; do
 done
 [ "$removed" -gt 0 ] || echo "nothing to remove in $bin_dir"
 
+# So that the desktop does not go on listing an icon that has gone.
+hicolor="$data/icons/hicolor"
+if [ "$dry_run" = false ] && [ -d "$hicolor" ]; then
+  touch "$hicolor"
+  if [ -f "$hicolor/icon-theme.cache" ] && command -v gtk-update-icon-cache > /dev/null; then
+    gtk-update-icon-cache -f -t -q "$hicolor" || echo "note: could not rebuild the icon cache in $hicolor"
+  fi
+fi
+
 cat << MSG
 
 Kept: your store (${KSS_STORE:-$data/keepsecretssafe}), your key and settings
