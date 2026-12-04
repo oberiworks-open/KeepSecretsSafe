@@ -3,6 +3,12 @@
 All notable changes to this project are documented in this file,
 grouped by push and referenced by short commit SHA.
 
+## 2026-12-04 (92349c7)
+
+### Features
+
+- kssui has colour themes: Light, Dark, High contrast and Follow system (04d2b64)
+
 ## 2026-12-04 (cec79d9)
 
 ### Bug Fixes
