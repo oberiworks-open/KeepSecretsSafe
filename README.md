@@ -285,7 +285,7 @@ copy any across with `kss secret add`. KeePassXC databases import the same way.
 ```bash
 kss ls                            # list secrets (same as kss secret list)
 kss show aws/root-mfa             # print decrypted to stdout (nothing written to disk)
-kss edit notes/servers.md         # edit in $VISUAL/$EDITOR (creates the file if new)
+kss edit notes/servers.md         # edit in $VISUAL/$EDITOR (creates the file if new; asks before replacing)
 kss secret add ~/Downloads/codes.txt backup-codes/github --remove   # encrypt a file, delete the original
 echo -n "$TOKEN" | kss secret add - tokens/github                   # encrypt stdin
 kss secret delete tokens/old      # asks first: it cannot be undone
@@ -308,6 +308,12 @@ be undone: there is no trash. In a store under git the encrypted file stays in
 the history, so `kss git log` can still find it, but kss won't restore it for
 you. Pass `--yes` to skip the question in a script. Without a terminal and
 without `--yes` it refuses rather than guess.
+
+When you change a secret that already exists, `kss edit` asks before it
+replaces it, and anything but `y` or `yes` leaves the secret as it was and
+throws your changes away. A new secret, or text you did not change, is not
+asked about. Pass `--yes` (`-y`) to skip the question in a script. Without a
+terminal and without `--yes` nothing is replaced.
 
 `kss edit` decrypts to a file with mode 0600 under `$XDG_RUNTIME_DIR`,
 which is RAM-backed. It removes that file however the editor exits,

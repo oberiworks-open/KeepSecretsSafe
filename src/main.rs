@@ -53,6 +53,9 @@ enum Commands {
         /// XDG_RUNTIME_DIR is not set
         #[arg(long)]
         tmp_ok: bool,
+        /// Save a changed secret without asking
+        #[arg(long, short = 'y')]
+        yes: bool,
     },
     /// Import a KeePass database (GNOME Secrets, KeePassXC): one encrypted
     /// file per entry. Needs keepassxc-cli; prompts for the database password
@@ -162,13 +165,17 @@ enum SecretCmd {
     },
     /// Print a secret decrypted to stdout (nothing is written to disk)
     Show { name: PathBuf },
-    /// Edit a secret in $VISUAL / $EDITOR, creating it if new; encrypted on save
+    /// Edit a secret in $VISUAL / $EDITOR, creating it if new; encrypted on
+    /// save. Asks before replacing a secret you changed
     Edit {
         name: PathBuf,
         /// Allow the decrypted copy in the system temp directory when
         /// XDG_RUNTIME_DIR is not set
         #[arg(long)]
         tmp_ok: bool,
+        /// Save a changed secret without asking
+        #[arg(long, short = 'y')]
+        yes: bool,
     },
 }
 
@@ -192,8 +199,8 @@ fn main() -> ExitCode {
                 Commands::Secret { command } => secret_cmd(&store, command),
                 Commands::Ls => secret_cmd(&store, SecretCmd::List),
                 Commands::Show { name } => secret_cmd(&store, SecretCmd::Show { name }),
-                Commands::Edit { name, tmp_ok } => {
-                    secret_cmd(&store, SecretCmd::Edit { name, tmp_ok })
+                Commands::Edit { name, tmp_ok, yes } => {
+                    secret_cmd(&store, SecretCmd::Edit { name, tmp_ok, yes })
                 }
                 Commands::Import {
                     database,
@@ -239,10 +246,10 @@ fn secret_cmd(store: &Store, command: SecretCmd) -> Done {
     match command {
         SecretCmd::List => ls(store),
         SecretCmd::Show { name } => show(store, &name),
-        SecretCmd::Edit { name, tmp_ok } => {
+        SecretCmd::Edit { name, tmp_ok, yes } => {
             // Ctrl-C reaches the editor; kss stays alive to clean up.
             let _ = ctrlc::set_handler(|| {});
-            edit(store, &name, tmp_ok)
+            edit(store, &name, tmp_ok, yes)
         }
         SecretCmd::Add {
             source,
@@ -306,6 +313,7 @@ fn store_cmd(default_root: &Path, command: StoreCmd) -> Done {
                     path.display()
                 ),
                 yes,
+                "nothing was deleted",
             )?;
             stores::delete(&path)?;
             Ok(vec![format!("deleted store '{name}'")])
@@ -315,16 +323,17 @@ fn store_cmd(default_root: &Path, command: StoreCmd) -> Done {
 
 /// Asks "[y/N]" on the terminal. Anything but `y` or `yes` cancels. With
 /// `yes` it does not ask, which is how a script goes ahead; without a
-/// terminal and without `yes` it refuses, rather than guess.
-fn confirm(question: &str, yes: bool) -> Result<(), String> {
+/// terminal and without `yes` it refuses, rather than guess. `otherwise` says
+/// what a refusal leaves behind.
+fn confirm(question: &str, yes: bool, otherwise: &str) -> Result<(), String> {
     if yes {
         return Ok(());
     }
     if !std::io::stdin().is_terminal() {
-        return Err(
-            "this needs your confirmation and there is no terminal to ask on: pass --yes to go ahead"
-                .to_string(),
-        );
+        return Err(format!(
+            "this needs your confirmation and there is no terminal to ask on, so {otherwise}: \
+             pass --yes to go ahead"
+        ));
     }
     eprint!("kss: {question} [y/N] ");
     let _ = std::io::stderr().flush();
@@ -335,7 +344,7 @@ fn confirm(question: &str, yes: bool) -> Result<(), String> {
     if matches!(answer.trim().to_lowercase().as_str(), "y" | "yes") {
         Ok(())
     } else {
-        Err("cancelled: nothing was deleted".to_string())
+        Err(format!("cancelled: {otherwise}"))
     }
 }
 
@@ -486,8 +495,28 @@ fn show(store: &Store, name: &Path) -> Done {
     Ok(vec![])
 }
 
-fn edit(store: &Store, name: &Path, tmp_ok: bool) -> Done {
-    match edit::edit(store, name, tmp_ok)? {
+fn edit(store: &Store, name: &Path, tmp_ok: bool, yes: bool) -> Done {
+    let approve = |shown: &str| {
+        // The editor has closed and the decrypted copy is gone, so Ctrl-C
+        // can end kss here: nothing has been saved.
+        // SAFETY: putting back the default action installs no code of ours.
+        unsafe { libc::signal(libc::SIGINT, libc::SIG_DFL) };
+        let before = if git::is_repo(&store.root) {
+            "The store is under git, so earlier versions stay in its history."
+        } else {
+            "The old text cannot be brought back."
+        };
+        confirm(
+            &format!(
+                "Replace the secret '{shown}' in the store {} with your changes? {before} \
+                 Answering no throws the changes away.",
+                store.root.display()
+            ),
+            yes,
+            "nothing was saved and your changes are gone",
+        )
+    };
+    match edit::edit(store, name, tmp_ok, approve)? {
         None => Ok(vec![format!("{}: no changes", name.display())]),
         Some(edited) => {
             let verb = if edited.created { "add" } else { "update" };
@@ -582,6 +611,7 @@ fn rm(store: &Store, name: &Path, yes: bool) -> Done {
             store.root.display()
         ),
         yes,
+        "nothing was deleted",
     )?;
     ops::delete(store, name)
 }

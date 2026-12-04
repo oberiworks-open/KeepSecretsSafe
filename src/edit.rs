@@ -77,8 +77,15 @@ pub struct Edited {
     pub message: String,
 }
 
-/// Returns `None` if nothing changed.
-pub fn edit(store: &Store, name: &Path, tmp_ok: bool) -> Result<Option<Edited>, String> {
+/// Returns `None` if nothing changed. Before an existing secret is replaced,
+/// `approve` is called with its name; if it fails, nothing is saved. The
+/// decrypted copy is already gone by then.
+pub fn edit(
+    store: &Store,
+    name: &Path,
+    tmp_ok: bool,
+    approve: impl FnOnce(&str) -> Result<(), String>,
+) -> Result<Option<Edited>, String> {
     let (path, original) = match store.resolve(name)? {
         Some(path) => {
             let plain = Opener::load()?
@@ -110,13 +117,32 @@ pub fn edit(store: &Store, name: &Path, tmp_ok: bool) -> Result<Option<Edited>, 
     );
     drop(temp); // removes the decrypted copy
 
-    match &original {
-        Some(original) if original[..] == edited[..] => return Ok(None),
+    save(
+        store,
+        path,
+        original.as_ref().map(|p| &p[..]),
+        &edited,
+        approve,
+    )
+}
+
+/// Encrypts `edited` into `path`, unless there is nothing to save or
+/// `approve` says not to replace `original`.
+fn save(
+    store: &Store,
+    path: PathBuf,
+    original: Option<&[u8]>,
+    edited: &[u8],
+    approve: impl FnOnce(&str) -> Result<(), String>,
+) -> Result<Option<Edited>, String> {
+    match original {
+        Some(original) if original == edited => return Ok(None),
         None if edited.iter().all(u8::is_ascii_whitespace) => return Ok(None),
-        _ => {}
+        Some(_) => approve(&store.name(&path))?,
+        None => {}
     }
 
-    let bytes = encrypt(&edited, &recipient(&store.root)?)?;
+    let bytes = encrypt(edited, &recipient(&store.root)?)?;
     write_atomic(&path, &bytes, 0o644)?;
     Ok(Some(Edited {
         created: original.is_none(),
@@ -128,6 +154,68 @@ pub fn edit(store: &Store, name: &Path, tmp_ok: bool) -> Result<Option<Edited>, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A store holding `a.age`, with the text "one".
+    fn store() -> (tempfile::TempDir, Store, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let (_, public) = crate::crypto::new_key(age::secrecy::SecretString::from(
+            "correct horse".to_string(),
+        ))
+        .unwrap();
+        write_atomic(
+            &dir.path().join(crate::crypto::RECIPIENT_FILE),
+            format!("{public}\n").as_bytes(),
+            0o644,
+        )
+        .unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let path = store.root.join("a.age");
+        let bytes = encrypt(b"one", &recipient(&store.root).unwrap()).unwrap();
+        write_atomic(&path, &bytes, 0o644).unwrap();
+        (dir, store, path)
+    }
+
+    #[test]
+    fn a_refused_change_leaves_the_secret_alone() {
+        let (_dir, store, path) = store();
+        let before = read(&path).unwrap();
+        let refused = save(&store, path.clone(), Some(b"one"), b"two", |name| {
+            assert_eq!(name, "a");
+            Err("no".to_string())
+        });
+        assert_eq!(refused.err().as_deref(), Some("no"));
+        assert_eq!(read(&path).unwrap(), before);
+    }
+
+    #[test]
+    fn an_approved_change_is_saved() {
+        let (_dir, store, path) = store();
+        let before = read(&path).unwrap();
+        let saved = save(&store, path.clone(), Some(b"one"), b"two", |_| Ok(())).unwrap();
+        assert!(!saved.unwrap().created);
+        assert_ne!(read(&path).unwrap(), before);
+    }
+
+    #[test]
+    fn nothing_is_asked_for_a_new_or_unchanged_secret() {
+        let (_dir, store, path) = store();
+        let ask = |_: &str| -> Result<(), String> { panic!("asked") };
+        assert!(save(&store, path, Some(b"one"), b"one", ask)
+            .unwrap()
+            .is_none());
+        let new = store.root.join("b.age");
+        assert!(save(&store, new.clone(), None, b" \n", ask)
+            .unwrap()
+            .is_none());
+        assert!(!new.exists());
+        assert!(
+            save(&store, new.clone(), None, b"x", ask)
+                .unwrap()
+                .unwrap()
+                .created
+        );
+        assert!(new.is_file());
+    }
 
     #[test]
     fn the_temp_file_keeps_the_inner_extension() {
