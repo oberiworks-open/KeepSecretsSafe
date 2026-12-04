@@ -187,7 +187,7 @@ const BTN: &str =
 const PRIMARY: &str = "rounded bg-accent px-3 py-1 text-sm font-medium text-on-accent hover:bg-accent-hover disabled:opacity-50";
 const DANGER: &str = "rounded bg-danger px-3 py-1 text-sm font-medium text-on-danger hover:opacity-90 disabled:opacity-50";
 const FIELD: &str = "w-full rounded border border-control bg-surface px-3 py-1.5";
-const ERROR: &str = "text-sm text-danger";
+const ERROR: &str = "break-words text-sm text-danger";
 
 /// What the right-hand side shows.
 #[derive(Clone, PartialEq)]

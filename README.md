@@ -65,6 +65,11 @@ The window uses the Light theme, white and dark sky blue. At the foot of the lis
 system", which is Light or Dark as your system is set. The choice is
 remembered.
 
+kssui opens the store `kss` would: `KSS_STORE` (a store name or a full path),
+else the default. An app started from the dock or launcher does not see
+variables set in your shell's start-up files; to give it one, put
+`KSS_STORE=OberiWorks` in `~/.config/environment.d/kss.conf` and log in again.
+
 `kssui --panel` starts hidden. Use the tray icon's menu to show or hide the
 panel, see whether the store is locked, lock it, or quit. The panel hides on
 Esc or when you click elsewhere, and does not lock the store. A second

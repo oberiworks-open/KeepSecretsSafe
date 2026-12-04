@@ -6,6 +6,7 @@ use keepsecretssafe::crypto::Opener;
 use keepsecretssafe::store::{Store, default_root};
 use keepsecretssafe::{SecretString, agent, ops};
 use kssui_model::{Shown, Status};
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use tauri::State;
 
@@ -17,7 +18,19 @@ fn current() -> Status {
 
 /// The store `kss` would use: `KSS_STORE`, else the default.
 fn store() -> Result<Store, String> {
-    Store::open(&default_root(None)?)
+    Store::open(&store_root(std::env::var_os("KSS_STORE"))?)
+}
+
+/// Where that store is, given what `KSS_STORE` holds: a store name or a full
+/// path. Set but empty is an error, as it is to `kss`, rather than a quiet
+/// move to the default store.
+fn store_root(set: Option<OsString>) -> Result<PathBuf, String> {
+    if set.as_ref().is_some_and(|s| s.is_empty()) {
+        return Err(
+            "KSS_STORE is empty: unset it, or give a store name or a full path".to_string(),
+        );
+    }
+    default_root(set.as_deref().map(Path::new))
 }
 
 #[tauri::command]
@@ -123,6 +136,24 @@ pub fn hide_panel(window: tauri::WebviewWindow, mode: State<PanelMode>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn kss_store_chooses_the_store() {
+        let root = |set: &str| store_root(Some(set.into()));
+        let default = store_root(None).unwrap();
+        assert!(default.ends_with("keepsecretssafe"));
+        assert_eq!(
+            root("/mnt/usb/secrets").unwrap(),
+            Path::new("/mnt/usb/secrets")
+        );
+        assert!(
+            root("OberiWorks")
+                .unwrap()
+                .ends_with("keepsecretssafe-stores/OberiWorks")
+        );
+        assert!(root("").is_err());
+        assert!(root("./here").is_err());
+    }
 
     #[test]
     fn a_secret_needs_a_name() {
