@@ -97,27 +97,32 @@ fn apply_theme(theme: Theme) {
     }
 }
 
+/// The themes, as buttons. Not a `select`: WebKitGTK draws that, and its list,
+/// in the system's colours but with ours for the writing, which can leave white
+/// on white.
 #[component]
 fn ThemePicker(theme: RwSignal<Theme>) -> impl IntoView {
     view! {
-        <label class="flex items-center gap-2 text-sm text-muted">
-            "Theme"
-            <select
-                class="flex-1 rounded border border-control bg-surface px-2 py-1 text-fg"
-                on:change:target=move |ev| theme.set(Theme::from_id(&ev.target().value()))
-            >
+        <div role="group" aria-label="Theme" class="flex flex-col gap-1 text-sm">
+            <span class="text-muted">"Theme"</span>
+            <div class="grid grid-cols-2 gap-1">
                 {Theme::ALL
                     .into_iter()
                     .map(|t| {
                         view! {
-                            <option value=t.id() selected=move || theme.get() == t>
+                            <button
+                                type="button"
+                                class="rounded border border-control px-2 py-1 hover:bg-hover aria-pressed:bg-selected aria-pressed:font-semibold aria-pressed:text-on-selected"
+                                aria-pressed=move || (theme.get() == t).to_string()
+                                on:click=move |_| theme.set(t)
+                            >
                                 {t.label()}
-                            </option>
+                            </button>
                         }
                     })
                     .collect_view()}
-            </select>
-        </label>
+            </div>
+        </div>
     }
 }
 
@@ -148,8 +153,10 @@ fn Locked(status: RwSignal<Status>) -> impl IntoView {
         });
     };
 
+    // In the header's colours, so the start page and the open store match.
     view! {
-        <form class="m-auto w-80 flex flex-col gap-3" on:submit=submit>
+        <div class="on-panel flex flex-1 overflow-y-auto">
+        <form class="m-auto w-80 flex flex-col gap-3 p-2" on:submit=submit>
             <h1 class="text-xl font-semibold">"KeepSecretsSafe"</h1>
             <p class="text-sm text-muted">"The store is locked."</p>
             <label for="passphrase" class="text-sm font-medium">"Passphrase"</label>
@@ -171,6 +178,7 @@ fn Locked(status: RwSignal<Status>) -> impl IntoView {
             {move || error.get().map(|e| view! { <p class=ERROR role="alert">{e}</p> })}
             <ThemePicker theme />
         </form>
+        </div>
     }
 }
 
