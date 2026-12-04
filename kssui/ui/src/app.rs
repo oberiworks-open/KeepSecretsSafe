@@ -2,7 +2,7 @@
 //! secrets once it is open.
 
 use crate::api;
-use kssui_model::{Shown, Status};
+use kssui_model::{Shown, Status, Theme};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use std::time::Duration;
@@ -17,6 +17,11 @@ pub fn App() -> impl IntoView {
     let status = RwSignal::new(Status::locked());
     let dialog = DialogOpen(RwSignal::new(false));
     provide_context(dialog);
+
+    // The colours, as last chosen.
+    let theme = RwSignal::new(saved_theme());
+    provide_context(theme);
+    Effect::new(move |_| apply_theme(theme.get()));
 
     // In `kssui --panel`, Esc puts the panel away.
     let panel = RwSignal::new(false);
@@ -55,7 +60,7 @@ pub fn App() -> impl IntoView {
     let unlocked = Memo::new(move |_| status.get().unlocked());
 
     view! {
-        <main class="h-screen flex flex-col bg-white text-slate-900 dark:bg-slate-900 dark:text-slate-100">
+        <main class="h-screen flex flex-col bg-surface text-fg">
             {move || {
                 if unlocked.get() {
                     view! { <Open status /> }.into_any()
@@ -67,9 +72,57 @@ pub fn App() -> impl IntoView {
     }
 }
 
+/// Where the chosen theme is kept, in the window's own storage.
+const THEME_KEY: &str = "theme";
+
+fn saved_theme() -> Theme {
+    window()
+        .local_storage()
+        .ok()
+        .flatten()
+        .and_then(|s| s.get_item(THEME_KEY).ok().flatten())
+        .map(|id| Theme::from_id(&id))
+        .unwrap_or_default()
+}
+
+fn apply_theme(theme: Theme) {
+    if let Some(root) = document().document_element() {
+        let _ = root.set_attribute("data-theme", theme.id());
+    }
+    // If it cannot be saved, it still applies until the window closes.
+    if let Ok(Some(storage)) = window().local_storage() {
+        let _ = storage.set_item(THEME_KEY, theme.id());
+    }
+}
+
+#[component]
+fn ThemePicker(theme: RwSignal<Theme>) -> impl IntoView {
+    view! {
+        <label class="flex items-center gap-2 text-sm text-muted">
+            "Theme"
+            <select
+                class="flex-1 rounded border border-control bg-surface px-2 py-1 text-fg"
+                on:change:target=move |ev| theme.set(Theme::from_id(&ev.target().value()))
+            >
+                {Theme::ALL
+                    .into_iter()
+                    .map(|t| {
+                        view! {
+                            <option value=t.id() selected=move || theme.get() == t>
+                                {t.label()}
+                            </option>
+                        }
+                    })
+                    .collect_view()}
+            </select>
+        </label>
+    }
+}
+
 /// The passphrase screen.
 #[component]
 fn Locked(status: RwSignal<Status>) -> impl IntoView {
+    let theme = expect_context::<RwSignal<Theme>>();
     let passphrase = RwSignal::new(String::new());
     let error = RwSignal::new(None::<String>);
     let busy = RwSignal::new(false);
@@ -96,32 +149,34 @@ fn Locked(status: RwSignal<Status>) -> impl IntoView {
     view! {
         <form class="m-auto w-80 flex flex-col gap-3" on:submit=submit>
             <h1 class="text-xl font-semibold">"KeepSecretsSafe"</h1>
-            <p class="text-sm text-slate-500 dark:text-slate-400">"The store is locked."</p>
+            <p class="text-sm text-muted">"The store is locked."</p>
             <input
                 type="password"
                 autocomplete="off"
                 placeholder="Passphrase"
-                class="rounded border border-slate-300 bg-white px-3 py-2 dark:border-slate-600 dark:bg-slate-800"
+                class="rounded border border-control bg-surface px-3 py-2"
                 prop:value=move || passphrase.get()
                 on:input:target=move |ev| passphrase.set(ev.target().value())
             />
             <button
                 type="submit"
-                class="rounded bg-indigo-600 px-3 py-2 font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
+                class="rounded bg-accent px-3 py-2 font-medium text-on-accent hover:bg-accent-hover disabled:opacity-50"
                 disabled=move || busy.get() || passphrase.get().is_empty()
             >
                 {move || if busy.get() { "Unlocking…" } else { "Unlock" }}
             </button>
-            {move || error.get().map(|e| view! { <p class="text-sm text-red-600 dark:text-red-400">{e}</p> })}
+            {move || error.get().map(|e| view! { <p class=ERROR>{e}</p> })}
+            <ThemePicker theme />
         </form>
     }
 }
 
-const BTN: &str = "rounded border border-slate-300 px-3 py-1 text-sm hover:bg-slate-100 dark:border-slate-600 dark:hover:bg-slate-800 disabled:opacity-50";
-const PRIMARY: &str = "rounded bg-indigo-600 px-3 py-1 text-sm font-medium text-white hover:bg-indigo-500 disabled:opacity-50";
-const DANGER: &str = "rounded bg-red-600 px-3 py-1 text-sm font-medium text-white hover:bg-red-500 disabled:opacity-50";
-const FIELD: &str = "w-full rounded border border-slate-300 bg-white px-3 py-1.5 dark:border-slate-600 dark:bg-slate-800";
-const ERROR: &str = "text-sm text-red-600 dark:text-red-400";
+const BTN: &str =
+    "rounded border border-control px-3 py-1 text-sm hover:bg-hover disabled:opacity-50";
+const PRIMARY: &str = "rounded bg-accent px-3 py-1 text-sm font-medium text-on-accent hover:bg-accent-hover disabled:opacity-50";
+const DANGER: &str = "rounded bg-danger px-3 py-1 text-sm font-medium text-on-danger hover:opacity-90 disabled:opacity-50";
+const FIELD: &str = "w-full rounded border border-control bg-surface px-3 py-1.5";
+const ERROR: &str = "text-sm text-danger";
 
 /// What the right-hand side shows.
 #[derive(Clone, PartialEq)]
@@ -155,6 +210,7 @@ fn tell(notice: RwSignal<Option<String>>, lines: Vec<String>) {
 /// The open store: its secrets, and what is being done to one.
 #[component]
 fn Open(status: RwSignal<Status>) -> impl IntoView {
+    let theme = expect_context::<RwSignal<Theme>>();
     let names = RwSignal::new(Vec::<String>::new());
     let filter = RwSignal::new(String::new());
     let pane = RwSignal::new(Pane::Empty);
@@ -192,16 +248,16 @@ fn Open(status: RwSignal<Status>) -> impl IntoView {
     };
 
     view! {
-        <header class="flex items-center gap-3 border-b border-slate-200 px-4 py-2 dark:border-slate-700">
+        <header class="flex items-center gap-3 border-b border-divider bg-panel px-4 py-2">
             <h1 class="min-w-0 truncate font-semibold">"KeepSecretsSafe"</h1>
-            <span class="whitespace-nowrap text-sm text-slate-500 dark:text-slate-400">
+            <span class="whitespace-nowrap text-sm text-muted">
                 {move || format!("locks in {}", status.get().countdown())}
             </span>
             {move || {
                 notice
                     .get()
                     .map(|n| {
-                        view! { <span class="min-w-0 truncate text-sm text-emerald-600 dark:text-emerald-400">{n}</span> }
+                        view! { <span class="min-w-0 truncate text-sm text-ok">{n}</span> }
                     })
             }}
             <div class="ml-auto flex shrink-0 gap-2">
@@ -229,7 +285,7 @@ fn Open(status: RwSignal<Status>) -> impl IntoView {
             </div>
         </header>
         <div class="flex min-h-0 flex-1">
-            <nav class="flex w-72 min-h-0 flex-col gap-2 border-r border-slate-200 p-3 dark:border-slate-700">
+            <nav class="flex w-72 min-h-0 flex-col gap-2 border-r border-divider bg-panel p-3">
                 <div class="flex gap-2">
                     <input
                         type="search"
@@ -252,7 +308,7 @@ fn Open(status: RwSignal<Status>) -> impl IntoView {
                             view! {
                                 <li>
                                     <button
-                                        class="w-full truncate rounded px-2 py-1 text-left hover:bg-slate-100 aria-[current=true]:bg-indigo-100 dark:hover:bg-slate-800 dark:aria-[current=true]:bg-slate-700"
+                                        class="w-full truncate rounded px-2 py-1 text-left hover:bg-hover aria-[current=true]:bg-selected aria-[current=true]:font-medium"
                                         aria-current=move || {
                                             (pane.get() == Pane::View(current.clone())).then_some("true")
                                         }
@@ -265,12 +321,13 @@ fn Open(status: RwSignal<Status>) -> impl IntoView {
                         }
                     </For>
                 </ul>
+                <ThemePicker theme />
             </nav>
             <section class="min-w-0 flex-1 overflow-y-auto p-4">
                 {move || match pane.get() {
                     Pane::Empty => {
                         view! {
-                            <p class="text-slate-500 dark:text-slate-400">"Choose a secret, or make a new one."</p>
+                            <p class="text-muted">"Choose a secret, or make a new one."</p>
                         }
                             .into_any()
                     }
@@ -377,7 +434,7 @@ fn Secret(
                 .map(|result| match result {
                     Ok(Shown::Text(text)) => {
                         view! {
-                            <pre class="whitespace-pre-wrap break-all rounded bg-slate-100 p-3 font-mono text-sm dark:bg-slate-800">
+                            <pre class="whitespace-pre-wrap break-all rounded border border-divider bg-panel p-3 font-mono text-sm">
                                 {text}
                             </pre>
                         }
@@ -385,7 +442,7 @@ fn Secret(
                     }
                     Ok(Shown::Binary { len }) => {
                         view! {
-                            <p class="text-slate-500 dark:text-slate-400">
+                            <p class="text-muted">
                                 {format!("Not text ({len} bytes), so it is not shown or edited here.")}
                             </p>
                         }
@@ -487,7 +544,7 @@ fn Editor(
             />
             {move || error.get().map(|e| view! { <p class=ERROR>{e}</p> })}
             <textarea
-                class="min-h-24 w-full flex-1 resize-none rounded border border-slate-300 bg-white px-3 py-2 font-mono text-sm dark:border-slate-600 dark:bg-slate-800"
+                class="min-h-24 w-full flex-1 resize-none rounded border border-control bg-surface px-3 py-2 font-mono text-sm"
                 spellcheck="false"
                 autocomplete="off"
                 prop:value=move || text.get()
@@ -586,7 +643,7 @@ fn Confirm(
 
     view! {
         <div class="fixed inset-0 z-10 flex items-center justify-center bg-black/50">
-            <div class="w-96 max-w-[90vw] rounded-lg bg-white p-4 shadow-xl dark:bg-slate-800">
+            <div class="w-96 max-w-[90vw] rounded-lg border border-divider bg-surface p-4 shadow-xl">
                 <p class="mb-4">{message}</p>
                 <div class="flex justify-end gap-2">
                     <button class=BTN on:click=move |_| on_no.run(())>

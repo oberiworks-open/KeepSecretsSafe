@@ -49,6 +49,55 @@ impl Shown {
     }
 }
 
+/// The window's colours.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Theme {
+    /// White and sky blue.
+    #[default]
+    Light,
+    Dark,
+    HighContrast,
+    /// Light or Dark, as the system is set.
+    System,
+}
+
+impl Theme {
+    pub const ALL: [Theme; 4] = [
+        Theme::Light,
+        Theme::Dark,
+        Theme::HighContrast,
+        Theme::System,
+    ];
+
+    /// The name the style sheet and the saved choice use.
+    pub fn id(self) -> &'static str {
+        match self {
+            Theme::Light => "light",
+            Theme::Dark => "dark",
+            Theme::HighContrast => "contrast",
+            Theme::System => "system",
+        }
+    }
+
+    /// What the window calls it.
+    pub fn label(self) -> &'static str {
+        match self {
+            Theme::Light => "Light",
+            Theme::Dark => "Dark",
+            Theme::HighContrast => "High contrast",
+            Theme::System => "Follow system",
+        }
+    }
+
+    /// The theme with this id; the default for one it does not know.
+    pub fn from_id(id: &str) -> Theme {
+        Theme::ALL
+            .into_iter()
+            .find(|t| t.id() == id)
+            .unwrap_or_default()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -70,6 +119,35 @@ mod tests {
         assert_eq!(left(59), "59s");
         assert_eq!(left(60), "1m 00s");
         assert_eq!(left(723), "12m 03s");
+    }
+
+    #[test]
+    fn a_saved_theme_comes_back_and_anything_else_is_the_default() {
+        for theme in Theme::ALL {
+            assert_eq!(Theme::from_id(theme.id()), theme);
+        }
+        assert_eq!(Theme::from_id("mauve"), Theme::Light);
+        assert_eq!(Theme::default(), Theme::Light);
+    }
+
+    /// The colours set in the style sheet's block that starts with `selector`.
+    fn colours(selector: &str) -> Vec<&'static str> {
+        let css: &'static str = include_str!("../../ui/input.css");
+        let from = css.find(selector).expect(selector);
+        css[from..]
+            .lines()
+            .skip(1)
+            .map(str::trim)
+            .take_while(|line| *line != "}")
+            .filter(|line| line.starts_with("--color-"))
+            .collect()
+    }
+
+    #[test]
+    fn following_a_dark_system_gives_the_dark_theme() {
+        let dark = colours(":root[data-theme=\"dark\"] {");
+        assert!(!dark.is_empty());
+        assert_eq!(colours(":root[data-theme=\"system\"] {"), dark);
     }
 
     #[test]
