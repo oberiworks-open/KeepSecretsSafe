@@ -1,9 +1,9 @@
 # KeepSecretsSafe
 
-## v0.10.1
+## v0.10.2
 
 ### Fixes
 
-- kssui's boxes have labels, its confirmation is a real dialog, and messages are announced
-- kssui's Light theme uses a darker sky blue, with WCAG contrast
+- kssui's theme choice is readable: buttons in place of the dropdown
+- kssui's start page matches the header and sidebar
 

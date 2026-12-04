@@ -3,6 +3,13 @@
 All notable changes to this project are documented in this file,
 grouped by push and referenced by short commit SHA.
 
+## 2026-12-04 (bb95ccd)
+
+### Bug Fixes
+
+- kssui's theme choice is readable: buttons in place of the dropdown (1541d19)
+- kssui's start page matches the header and sidebar (7102bab)
+
 ## 2026-12-04 (0920aad)
 
 ### Bug Fixes
