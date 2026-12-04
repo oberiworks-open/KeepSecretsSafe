@@ -1,7 +1,7 @@
 //! The Tauri commands, as typed functions. A command's `Err` arrives as an
 //! `Err(String)` here, not a thrown exception.
 
-use kssui_model::{Shown, Status};
+use kssui_model::{Shown, Status, Stores};
 use serde::{Serialize, de::DeserializeOwned};
 use wasm_bindgen::prelude::*;
 
@@ -28,18 +28,26 @@ struct Unlock<'a> {
 }
 
 #[derive(Serialize)]
+struct Store<'a> {
+    store: &'a str,
+}
+
+#[derive(Serialize)]
 struct Name<'a> {
+    store: &'a str,
     name: &'a str,
 }
 
 #[derive(Serialize)]
 struct Put<'a> {
+    store: &'a str,
     name: &'a str,
     text: &'a str,
 }
 
 #[derive(Serialize)]
 struct Rename<'a> {
+    store: &'a str,
     from: &'a str,
     to: &'a str,
 }
@@ -56,29 +64,34 @@ pub async fn lock() -> Result<Status, String> {
     call("lock", &NoArgs).await
 }
 
-pub async fn list() -> Result<Vec<String>, String> {
-    call("list", &NoArgs).await
+/// The stores to choose from.
+pub async fn stores() -> Result<Stores, String> {
+    call("stores", &NoArgs).await
 }
 
-pub async fn show(name: &str) -> Result<Shown, String> {
-    call("show", &Name { name }).await
+pub async fn list(store: &str) -> Result<Vec<String>, String> {
+    call("list", &Store { store }).await
+}
+
+pub async fn show(store: &str, name: &str) -> Result<Shown, String> {
+    call("show", &Name { store, name }).await
 }
 
 /// Each of these returns what the store said happened (git's note, say).
-pub async fn add(name: &str, text: &str) -> Result<Vec<String>, String> {
-    call("add", &Put { name, text }).await
+pub async fn add(store: &str, name: &str, text: &str) -> Result<Vec<String>, String> {
+    call("add", &Put { store, name, text }).await
 }
 
-pub async fn update(name: &str, text: &str) -> Result<Vec<String>, String> {
-    call("update", &Put { name, text }).await
+pub async fn update(store: &str, name: &str, text: &str) -> Result<Vec<String>, String> {
+    call("update", &Put { store, name, text }).await
 }
 
-pub async fn remove(name: &str) -> Result<Vec<String>, String> {
-    call("remove", &Name { name }).await
+pub async fn remove(store: &str, name: &str) -> Result<Vec<String>, String> {
+    call("remove", &Name { store, name }).await
 }
 
-pub async fn rename(from: &str, to: &str) -> Result<Vec<String>, String> {
-    call("rename", &Rename { from, to }).await
+pub async fn rename(store: &str, from: &str, to: &str) -> Result<Vec<String>, String> {
+    call("rename", &Rename { store, from, to }).await
 }
 
 /// Whether kssui was started with `--panel`.

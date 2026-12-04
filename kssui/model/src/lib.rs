@@ -49,6 +49,29 @@ impl Shown {
     }
 }
 
+/// The stores the window can open.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Stores {
+    /// What each is called: the default store first, then the named ones.
+    pub names: Vec<String>,
+    /// The one `KSS_STORE` names, if it is set.
+    pub from_env: Option<String>,
+}
+
+impl Stores {
+    /// Which store to use: the one in use while it is still there; else, as
+    /// kssui starts, the one `KSS_STORE` names, the one chosen last time, or
+    /// the first.
+    pub fn pick(&self, in_use: Option<&str>, saved: Option<&str>) -> Option<String> {
+        [in_use, self.from_env.as_deref(), saved]
+            .into_iter()
+            .flatten()
+            .find(|want| self.names.iter().any(|name| name == want))
+            .map(str::to_string)
+            .or_else(|| self.names.first().cloned())
+    }
+}
+
 /// The window's colours.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Theme {
@@ -207,6 +230,23 @@ mod tests {
             // The panel's inputs are filled with its own colour.
             assert_eq!(set["--panel-surface"], set["--color-panel"]);
         }
+    }
+
+    #[test]
+    fn the_store_in_use_then_kss_store_then_the_last_choice() {
+        let mut stores = Stores {
+            names: ["default", "Work", "Home"].map(String::from).to_vec(),
+            from_env: None,
+        };
+        let pick = |s: &Stores, now, saved| s.pick(now, saved).unwrap();
+        assert_eq!(pick(&stores, None, None), "default");
+        assert_eq!(pick(&stores, None, Some("Home")), "Home");
+        assert_eq!(pick(&stores, None, Some("gone")), "default");
+        stores.from_env = Some("Work".into());
+        assert_eq!(pick(&stores, None, Some("Home")), "Work");
+        assert_eq!(pick(&stores, Some("Home"), None), "Home");
+        assert_eq!(pick(&stores, Some("gone"), None), "Work");
+        assert_eq!(Stores::default().pick(None, Some("Home")), None);
     }
 
     #[test]

@@ -14,11 +14,73 @@ use std::time::Duration;
 #[derive(Clone, Copy)]
 struct DialogOpen(RwSignal<bool>);
 
+/// The stores there are, and the one chosen.
+#[derive(Clone, Copy)]
+struct StoreChoice {
+    names: RwSignal<Vec<String>>,
+    current: RwSignal<Option<String>>,
+    problem: RwSignal<Option<String>>,
+}
+
+/// Where the last chosen store is kept, in the window's own storage.
+const STORE_KEY: &str = "store";
+
+impl StoreChoice {
+    /// Asks again which stores there are: `kss` may have made or removed one.
+    fn load(self) {
+        spawn_local(async move {
+            match api::stores().await {
+                Ok(found) => {
+                    let saved = window()
+                        .local_storage()
+                        .ok()
+                        .flatten()
+                        .and_then(|s| s.get_item(STORE_KEY).ok().flatten());
+                    let pick =
+                        found.pick(self.current.get_untracked().as_deref(), saved.as_deref());
+                    // Only set what changed: setting rebuilds what reads it.
+                    if self.names.get_untracked() != found.names {
+                        self.names.set(found.names);
+                    }
+                    if self.current.get_untracked() != pick {
+                        self.current.set(pick);
+                    }
+                    self.problem.set(None);
+                }
+                Err(e) => self.problem.set(Some(e)),
+            }
+        })
+    }
+
+    fn choose(self, name: String) {
+        if let Ok(Some(storage)) = window().local_storage() {
+            let _ = storage.set_item(STORE_KEY, &name);
+        }
+        self.current.set(Some(name));
+    }
+}
+
+/// The name of the store that is open, for everything shown from it.
+#[derive(Clone, Copy)]
+struct InUse(StoredValue<String>);
+
+fn in_use() -> String {
+    expect_context::<InUse>().0.get_value()
+}
+
 #[component]
 pub fn App() -> impl IntoView {
     let status = RwSignal::new(Status::locked());
     let dialog = DialogOpen(RwSignal::new(false));
     provide_context(dialog);
+
+    let choice = StoreChoice {
+        names: RwSignal::new(Vec::new()),
+        current: RwSignal::new(None),
+        problem: RwSignal::new(None),
+    };
+    provide_context(choice);
+    choice.load();
 
     // The colours, as last chosen.
     let theme = RwSignal::new(saved_theme());
@@ -55,22 +117,104 @@ pub fn App() -> impl IntoView {
     refresh();
     set_interval(refresh, Duration::from_secs(1));
 
-    // Which screen to show. A memo only wakes the switch below when this
-    // changes: the status itself changes every second while the countdown runs,
+    // Which screen to show, and of which store. A memo only wakes the switch
+    // below when this changes: the status itself changes every second while the countdown runs,
     // and rebuilding the screen then would empty the passphrase box and lose
     // the selected secret.
-    let unlocked = Memo::new(move |_| status.get().unlocked());
+    let screen = Memo::new(move |_| {
+        let unlocked = status.get().unlocked();
+        // Choosing a store on the locked screen must not rebuild it.
+        (unlocked, unlocked.then(|| choice.current.get()).flatten())
+    });
 
     view! {
         <main class="h-screen flex flex-col bg-surface text-fg">
             {move || {
-                if unlocked.get() {
-                    view! { <Open status /> }.into_any()
-                } else {
-                    view! { <Locked status /> }.into_any()
+                match screen.get() {
+                    (false, _) => view! { <Locked status /> }.into_any(),
+                    (true, Some(store)) => view! { <Open status store /> }.into_any(),
+                    (true, None) => view! { <NoStore status /> }.into_any(),
                 }
             }}
         </main>
+    }
+}
+
+/// A button among several, the chosen one filled in.
+const CHOICE: &str = "rounded border border-control px-2 py-1 hover:bg-hover aria-pressed:bg-selected aria-pressed:font-semibold aria-pressed:text-on-selected disabled:opacity-50";
+
+/// The stores, as buttons, when there is more than one to choose from.
+#[component]
+fn StorePicker(
+    /// Set while something is being written, which changing store would lose.
+    #[prop(into)]
+    held: Signal<bool>,
+) -> impl IntoView {
+    let choice = expect_context::<StoreChoice>();
+    view! {
+        {move || {
+            choice.problem.get().map(|e| view! { <p class=ERROR role="alert">{e}</p> })
+        }}
+        {move || {
+            let names = choice.names.get();
+            (names.len() > 1)
+                .then(|| {
+                    view! {
+                        <div role="group" aria-label="Store" class="flex flex-col gap-1 text-sm">
+                            <span class="text-muted">"Store"</span>
+                            <div class="flex max-h-32 flex-wrap gap-1 overflow-y-auto p-1">
+                                {names
+                                    .into_iter()
+                                    .map(|name| {
+                                        let (mine, label) = (name.clone(), name.clone());
+                                        view! {
+                                            <button
+                                                type="button"
+                                                class=format!("max-w-full truncate {CHOICE}")
+                                                aria-pressed=move || {
+                                                    (choice.current.get().as_ref() == Some(&mine)).to_string()
+                                                }
+                                                disabled=move || held.get()
+                                                on:click=move |_| choice.choose(name.clone())
+                                            >
+                                                {label}
+                                            </button>
+                                        }
+                                    })
+                                    .collect_view()}
+                            </div>
+                            {move || {
+                                held.get()
+                                    .then(|| view! { <span class="text-muted">"Save or cancel to change store."</span> })
+                            }}
+                        </div>
+                    }
+                })
+        }}
+    }
+}
+
+/// Unlocked, but with no store to show: why, and a way back.
+#[component]
+fn NoStore(status: RwSignal<Status>) -> impl IntoView {
+    let choice = expect_context::<StoreChoice>();
+    choice.load();
+    let lock = move |_| {
+        spawn_local(async move {
+            if let Ok(now) = api::lock().await {
+                status.set(now);
+            }
+        })
+    };
+    view! {
+        <div class="m-auto flex w-80 flex-col gap-3">
+            {move || {
+                choice.problem.get().map(|e| view! { <p class=ERROR role="alert">{e}</p> })
+            }}
+            <button class=BTN on:click=lock>
+                "Lock now"
+            </button>
+        </div>
     }
 }
 
@@ -112,7 +256,7 @@ fn ThemePicker(theme: RwSignal<Theme>) -> impl IntoView {
                         view! {
                             <button
                                 type="button"
-                                class="rounded border border-control px-2 py-1 hover:bg-hover aria-pressed:bg-selected aria-pressed:font-semibold aria-pressed:text-on-selected"
+                                class=CHOICE
                                 aria-pressed=move || (theme.get() == t).to_string()
                                 on:click=move |_| theme.set(t)
                             >
@@ -130,6 +274,7 @@ fn ThemePicker(theme: RwSignal<Theme>) -> impl IntoView {
 #[component]
 fn Locked(status: RwSignal<Status>) -> impl IntoView {
     let theme = expect_context::<RwSignal<Theme>>();
+    expect_context::<StoreChoice>().load();
     let passphrase = RwSignal::new(String::new());
     let error = RwSignal::new(None::<String>);
     let busy = RwSignal::new(false);
@@ -159,6 +304,7 @@ fn Locked(status: RwSignal<Status>) -> impl IntoView {
         <form class="m-auto w-80 flex flex-col gap-3 p-2" on:submit=submit>
             <h1 class="text-xl font-semibold">"KeepSecretsSafe"</h1>
             <p class="text-sm text-muted">"The store is locked."</p>
+            <StorePicker held=false />
             <label for="passphrase" class="text-sm font-medium">"Passphrase"</label>
             <input
                 id="passphrase"
@@ -220,7 +366,11 @@ fn tell(notice: RwSignal<Option<String>>, lines: Vec<String>) {
 
 /// The open store: its secrets, and what is being done to one.
 #[component]
-fn Open(status: RwSignal<Status>) -> impl IntoView {
+fn Open(status: RwSignal<Status>, store: String) -> impl IntoView {
+    let choice = expect_context::<StoreChoice>();
+    choice.load();
+    let store = StoredValue::new(store);
+    provide_context(InUse(store));
     let theme = expect_context::<RwSignal<Theme>>();
     let names = RwSignal::new(Vec::<String>::new());
     let filter = RwSignal::new(String::new());
@@ -230,8 +380,9 @@ fn Open(status: RwSignal<Status>) -> impl IntoView {
     let actions = RwSignal::new(None::<EditorActions>);
 
     let reload = Callback::new(move |_: ()| {
+        let store = store.get_value();
         spawn_local(async move {
-            match api::list().await {
+            match api::list(&store).await {
                 Ok(all) => names.set(all),
                 Err(e) => problem.set(Some(e)),
             }
@@ -261,6 +412,17 @@ fn Open(status: RwSignal<Status>) -> impl IntoView {
     view! {
         <header class="on-panel flex items-center gap-3 border-b border-divider px-4 py-2">
             <h1 class="min-w-0 truncate font-semibold">"KeepSecretsSafe"</h1>
+            {move || {
+                (choice.names.get().len() > 1)
+                    .then(|| {
+                        view! {
+                            <span class="min-w-0 truncate rounded border border-control px-2 text-sm">
+                                <span class="sr-only">"Store: "</span>
+                                {store.get_value()}
+                            </span>
+                        }
+                    })
+            }}
             <span class="whitespace-nowrap text-sm text-muted">
                 {move || format!("locks in {}", status.get().countdown())}
             </span>
@@ -294,6 +456,9 @@ fn Open(status: RwSignal<Status>) -> impl IntoView {
         </header>
         <div class="flex min-h-0 flex-1">
             <nav class="on-panel flex w-72 min-h-0 flex-col gap-2 border-r border-divider p-3">
+                <StorePicker held=Signal::derive(move || {
+                    matches!(pane.get(), Pane::New | Pane::Edit(..) | Pane::Rename(_))
+                }) />
                 <div class="flex gap-2">
                     <input
                         type="search"
@@ -376,20 +541,21 @@ fn Secret(
             contents.set(None);
             return;
         }
+        let (store, name) = (in_use(), name.get_value());
         spawn_local(async move {
-            contents.set(Some(api::show(&name.get_value()).await));
+            contents.set(Some(api::show(&store, &name).await));
             revealed.set(true);
         });
     };
 
     // Editing needs the text, so fetch it first if it is not already shown.
     let edit = move |_| {
-        let name = name.get_value();
+        let (store, name) = (in_use(), name.get_value());
         let have = contents.get_untracked();
         spawn_local(async move {
             let got = match have {
                 Some(Ok(shown)) => Ok(shown),
-                _ => api::show(&name).await,
+                _ => api::show(&store, &name).await,
             };
             // Another secret may have been chosen while this one was fetched.
             if pane.try_get_untracked() != Some(Pane::View(name.clone())) {
@@ -408,8 +574,9 @@ fn Secret(
 
     let delete = Callback::new(move |_: ()| {
         confirming.set(false);
+        let (store, name) = (in_use(), name.get_value());
         spawn_local(async move {
-            match api::remove(&name.get_value()).await {
+            match api::remove(&store, &name).await {
                 Ok(lines) => {
                     tell(notice, lines);
                     pane.set(Pane::Empty);
@@ -502,12 +669,12 @@ fn Editor(
         confirming.set(false);
         busy.set(true);
         error.set(None);
-        let (n, t) = (name.get(), text.get());
+        let (store, n, t) = (in_use(), name.get(), text.get());
         spawn_local(async move {
             let done = if editing {
-                api::update(&n, &t).await
+                api::update(&store, &n, &t).await
             } else {
-                api::add(&n, &t).await
+                api::add(&store, &n, &t).await
             };
             match done {
                 Ok(lines) => {
@@ -597,8 +764,9 @@ fn RenameForm(
     let go = move |ev: leptos::ev::SubmitEvent| {
         ev.prevent_default();
         let target = to.get().trim().to_string();
+        let (store, from) = (in_use(), from.get_value());
         spawn_local(async move {
-            match api::rename(&from.get_value(), &target).await {
+            match api::rename(&store, &from, &target).await {
                 Ok(lines) => {
                     tell(notice, lines);
                     pane.set(Pane::View(target));
