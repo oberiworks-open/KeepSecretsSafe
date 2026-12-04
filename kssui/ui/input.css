@@ -4,25 +4,28 @@
 
 /*
  * Every colour the window uses, by what it is for. These values are the
- * default theme, white and sky blue; the others replace them below, and the
- * window chooses one with data-theme on <html>.
+ * default theme, Light: dark sky blue writing on white, and white writing on a
+ * dark sky blue header and sidebar. The other themes replace them below, and
+ * the window chooses one with data-theme on <html>.
  *
- * Text meets WCAG AA (4.5:1) on every background it is put on, and the outlines
- * of buttons and boxes meet the 3:1 asked of controls.
+ * The --panel-* values are what the same names mean on the header and sidebar
+ * (.on-panel). Contrast follows WCAG 2.2: 4.5:1 or better for text, 3:1 or
+ * better for the outlines of controls; a test in kssui-model checks both.
  */
 @theme {
   --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 
   --color-surface: #ffffff;
-  --color-panel: #f0f9ff;
-  --color-fg: #0f172a;
-  --color-muted: #475569;
-  --color-divider: #bae6fd;
-  --color-control: #0284c7;
+  --color-panel: #075985;
+  --color-fg: #0c4a6e;
+  --color-muted: #075985;
+  --color-divider: #7dd3fc;
+  --color-control: #075985;
   --color-hover: #e0f2fe;
-  --color-selected: #bae6fd;
-  --color-accent: #0369a1;
-  --color-accent-hover: #075985;
+  --color-selected: #075985;
+  --color-on-selected: #ffffff;
+  --color-accent: #075985;
+  --color-accent-hover: #0c4a6e;
   --color-on-accent: #ffffff;
   --color-danger: #b91c1c;
   --color-on-danger: #ffffff;
@@ -31,6 +34,19 @@
 
 :root {
   color-scheme: light;
+  --panel-surface: #075985;
+  --panel-fg: #ffffff;
+  --panel-muted: #e0f2fe;
+  --panel-divider: #7dd3fc;
+  --panel-control: #e0f2fe;
+  --panel-hover: #0c4a6e;
+  --panel-selected: #ffffff;
+  --panel-on-selected: #075985;
+  --panel-accent: #ffffff;
+  --panel-accent-hover: #e0f2fe;
+  --panel-on-accent: #075985;
+  --panel-danger: #fee2e2;
+  --panel-ok: #d1fae5;
 }
 
 :root[data-theme="dark"] {
@@ -43,12 +59,26 @@
   --color-control: #7487a3;
   --color-hover: #1e293b;
   --color-selected: #334155;
+  --color-on-selected: #f1f5f9;
   --color-accent: #38bdf8;
   --color-accent-hover: #7dd3fc;
   --color-on-accent: #082f49;
   --color-danger: #fca5a5;
   --color-on-danger: #450a0a;
   --color-ok: #6ee7b7;
+  --panel-surface: #131c31;
+  --panel-fg: #f1f5f9;
+  --panel-muted: #a8b6ca;
+  --panel-divider: #334155;
+  --panel-control: #7487a3;
+  --panel-hover: #1e293b;
+  --panel-selected: #334155;
+  --panel-on-selected: #f1f5f9;
+  --panel-accent: #38bdf8;
+  --panel-accent-hover: #7dd3fc;
+  --panel-on-accent: #082f49;
+  --panel-danger: #fca5a5;
+  --panel-ok: #6ee7b7;
 }
 
 /* "Follow system" is Light, above, until the system asks for dark; then it is
@@ -64,12 +94,26 @@
     --color-control: #7487a3;
     --color-hover: #1e293b;
     --color-selected: #334155;
+    --color-on-selected: #f1f5f9;
     --color-accent: #38bdf8;
     --color-accent-hover: #7dd3fc;
     --color-on-accent: #082f49;
     --color-danger: #fca5a5;
     --color-on-danger: #450a0a;
     --color-ok: #6ee7b7;
+    --panel-surface: #131c31;
+    --panel-fg: #f1f5f9;
+    --panel-muted: #a8b6ca;
+    --panel-divider: #334155;
+    --panel-control: #7487a3;
+    --panel-hover: #1e293b;
+    --panel-selected: #334155;
+    --panel-on-selected: #f1f5f9;
+    --panel-accent: #38bdf8;
+    --panel-accent-hover: #7dd3fc;
+    --panel-on-accent: #082f49;
+    --panel-danger: #fca5a5;
+    --panel-ok: #6ee7b7;
   }
 }
 
@@ -83,12 +127,45 @@
   --color-control: #ffffff;
   --color-hover: #262626;
   --color-selected: #1e3a8a;
+  --color-on-selected: #ffffff;
   --color-accent: #fde047;
   --color-accent-hover: #fef08a;
   --color-on-accent: #000000;
   --color-danger: #ffa8a8;
   --color-on-danger: #000000;
   --color-ok: #86efac;
+  --panel-surface: #000000;
+  --panel-fg: #ffffff;
+  --panel-muted: #ffffff;
+  --panel-divider: #ffffff;
+  --panel-control: #ffffff;
+  --panel-hover: #262626;
+  --panel-selected: #1e3a8a;
+  --panel-on-selected: #ffffff;
+  --panel-accent: #fde047;
+  --panel-accent-hover: #fef08a;
+  --panel-on-accent: #000000;
+  --panel-danger: #ffa8a8;
+  --panel-ok: #86efac;
+}
+
+/* The header and sidebar: everything inside takes the panel's colours. */
+.on-panel {
+  --color-surface: var(--panel-surface);
+  --color-fg: var(--panel-fg);
+  --color-muted: var(--panel-muted);
+  --color-divider: var(--panel-divider);
+  --color-control: var(--panel-control);
+  --color-hover: var(--panel-hover);
+  --color-selected: var(--panel-selected);
+  --color-on-selected: var(--panel-on-selected);
+  --color-accent: var(--panel-accent);
+  --color-accent-hover: var(--panel-accent-hover);
+  --color-on-accent: var(--panel-on-accent);
+  --color-danger: var(--panel-danger);
+  --color-ok: var(--panel-ok);
+  background-color: var(--color-panel);
+  color: var(--color-fg);
 }
 
 /* Where the keyboard is, in every theme. */

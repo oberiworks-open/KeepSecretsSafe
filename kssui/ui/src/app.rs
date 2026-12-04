@@ -248,7 +248,7 @@ fn Open(status: RwSignal<Status>) -> impl IntoView {
     };
 
     view! {
-        <header class="flex items-center gap-3 border-b border-divider bg-panel px-4 py-2">
+        <header class="on-panel flex items-center gap-3 border-b border-divider px-4 py-2">
             <h1 class="min-w-0 truncate font-semibold">"KeepSecretsSafe"</h1>
             <span class="whitespace-nowrap text-sm text-muted">
                 {move || format!("locks in {}", status.get().countdown())}
@@ -285,7 +285,7 @@ fn Open(status: RwSignal<Status>) -> impl IntoView {
             </div>
         </header>
         <div class="flex min-h-0 flex-1">
-            <nav class="flex w-72 min-h-0 flex-col gap-2 border-r border-divider bg-panel p-3">
+            <nav class="on-panel flex w-72 min-h-0 flex-col gap-2 border-r border-divider p-3">
                 <div class="flex gap-2">
                     <input
                         type="search"
@@ -308,7 +308,7 @@ fn Open(status: RwSignal<Status>) -> impl IntoView {
                             view! {
                                 <li>
                                     <button
-                                        class="w-full truncate rounded px-2 py-1 text-left hover:bg-hover aria-[current=true]:bg-selected aria-[current=true]:font-medium"
+                                        class="w-full truncate rounded px-2 py-1 text-left hover:bg-hover aria-[current=true]:bg-selected aria-[current=true]:font-semibold aria-[current=true]:text-on-selected"
                                         aria-current=move || {
                                             (pane.get() == Pane::View(current.clone())).then_some("true")
                                         }
@@ -434,7 +434,7 @@ fn Secret(
                 .map(|result| match result {
                     Ok(Shown::Text(text)) => {
                         view! {
-                            <pre class="whitespace-pre-wrap break-all rounded border border-divider bg-panel p-3 font-mono text-sm">
+                            <pre class="whitespace-pre-wrap break-all rounded border border-divider bg-hover p-3 font-mono text-sm">
                                 {text}
                             </pre>
                         }
