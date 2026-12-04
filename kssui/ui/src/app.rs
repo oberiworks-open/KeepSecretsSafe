@@ -143,39 +143,129 @@ pub fn App() -> impl IntoView {
 /// A button among several, the chosen one filled in.
 const CHOICE: &str = "rounded border border-control px-2 py-1 hover:bg-hover aria-pressed:bg-selected aria-pressed:font-semibold aria-pressed:text-on-selected disabled:opacity-50";
 
-/// The stores, as buttons, when there is more than one to choose from.
+/// The stores, in a drop-down, when there is more than one to choose from.
+///
+/// Drawn here rather than a `select`, for the reason [`ThemePicker`] gives.
 #[component]
-fn StorePicker(
-    /// Set while something is being written, which changing store would lose.
-    #[prop(into)]
-    held: Signal<bool>,
-) -> impl IntoView {
+fn StorePicker() -> impl IntoView {
     let choice = expect_context::<StoreChoice>();
+    // A memo, so that typing elsewhere or asking again does not close the list.
+    let several = Memo::new(move |_| choice.names.get().len() > 1);
     view! {
         {move || {
             choice.problem.get().map(|e| view! { <p class=ERROR role="alert">{e}</p> })
         }}
-        {move || {
-            let names = choice.names.get();
-            (names.len() > 1)
-                .then(|| {
-                    view! {
-                        <div role="group" aria-label="Store" class="flex flex-col gap-1 text-sm">
-                            <span class="text-muted">"Store"</span>
-                            <div class="flex max-h-32 flex-wrap gap-1 overflow-y-auto p-1">
-                                {names
+        {move || several.get().then(|| view! { <StoreMenu /> })}
+    }
+}
+
+#[component]
+fn StoreMenu() -> impl IntoView {
+    let choice = expect_context::<StoreChoice>();
+    let open = RwSignal::new(false);
+    let root = NodeRef::<leptos::html::Div>::new();
+    let toggle = NodeRef::<leptos::html::Button>::new();
+    let list = NodeRef::<leptos::html::Div>::new();
+
+    let close = move || {
+        open.set(false);
+        if let Some(button) = toggle.get_untracked() {
+            let _ = button.focus();
+        }
+    };
+    // The list opens on the store in use.
+    Effect::new(move |_| {
+        if let Some(list) = list.get() {
+            focus(list.query_selector("[aria-selected=true]").ok().flatten());
+        }
+    });
+    // A click anywhere else puts the list away.
+    let outside = window_event_listener(leptos::ev::pointerdown, move |ev| {
+        let target = ev.target().and_then(|t| t.dyn_into::<web_sys::Node>().ok());
+        if open.get_untracked()
+            && let Some(root) = root.get_untracked()
+            && !root.contains(target.as_ref())
+        {
+            open.set(false);
+        }
+    });
+    on_cleanup(move || outside.remove());
+
+    let keys = move |ev: leptos::ev::KeyboardEvent| {
+        if !open.get_untracked() {
+            return;
+        }
+        let Some(list) = list.get_untracked() else {
+            return;
+        };
+        let at = document().active_element();
+        let to = match ev.key().as_str() {
+            "ArrowDown" => at.and_then(|e| e.next_element_sibling()),
+            "ArrowUp" => at.and_then(|e| e.previous_element_sibling()),
+            "Home" => list.first_element_child(),
+            "End" => list.last_element_child(),
+            "Escape" => {
+                // Not also the panel's Escape, which would hide the window.
+                ev.stop_propagation();
+                ev.prevent_default();
+                close();
+                return;
+            }
+            "Tab" => {
+                close();
+                return;
+            }
+            _ => return,
+        };
+        ev.prevent_default();
+        focus(to);
+    };
+
+    let current = move || choice.current.get().unwrap_or_default();
+    view! {
+        <div node_ref=root class="relative flex flex-col gap-1 text-sm" on:keydown=keys>
+            <span class="text-muted">"Store"</span>
+            <button
+                node_ref=toggle
+                type="button"
+                class="flex w-full items-center justify-between gap-2 rounded border border-control px-3 py-1.5 text-left hover:bg-hover"
+                aria-haspopup="listbox"
+                aria-expanded=move || open.get().to_string()
+                aria-label=move || format!("Store: {}", current())
+                on:click=move |_| open.update(|o| *o = !*o)
+            >
+                <span class="truncate">{current}</span>
+                <span aria-hidden="true">"▾"</span>
+            </button>
+            {move || {
+                open
+                    .get()
+                    .then(|| {
+                        view! {
+                            <div
+                                node_ref=list
+                                role="listbox"
+                                aria-label="Store"
+                                class="absolute top-full right-0 left-0 z-10 mt-1 flex max-h-48 flex-col overflow-y-auto rounded border border-control bg-surface p-1 shadow-xl"
+                            >
+                                {choice
+                                    .names
+                                    .get()
                                     .into_iter()
                                     .map(|name| {
                                         let (mine, label) = (name.clone(), name.clone());
                                         view! {
                                             <button
                                                 type="button"
-                                                class=format!("max-w-full truncate {CHOICE}")
-                                                aria-pressed=move || {
+                                                role="option"
+                                                class="shrink-0 truncate rounded px-2 py-1 text-left hover:bg-hover aria-selected:bg-selected aria-selected:font-semibold aria-selected:text-on-selected"
+                                                aria-selected=move || {
                                                     (choice.current.get().as_ref() == Some(&mine)).to_string()
                                                 }
-                                                disabled=move || held.get()
-                                                on:click=move |_| choice.choose(name.clone())
+                                                on:click=move |_| {
+                                                    close();
+                                                    choice.choose(name.clone());
+                                                }
                                             >
                                                 {label}
                                             </button>
@@ -183,14 +273,16 @@ fn StorePicker(
                                     })
                                     .collect_view()}
                             </div>
-                            {move || {
-                                held.get()
-                                    .then(|| view! { <span class="text-muted">"Save or cancel to change store."</span> })
-                            }}
-                        </div>
-                    }
-                })
-        }}
+                        }
+                    })
+            }}
+        </div>
+    }
+}
+
+fn focus(element: Option<web_sys::Element>) {
+    if let Some(element) = element.and_then(|e| e.dyn_into::<web_sys::HtmlElement>().ok()) {
+        let _ = element.focus();
     }
 }
 
@@ -302,9 +394,9 @@ fn Locked(status: RwSignal<Status>) -> impl IntoView {
     view! {
         <div class="on-panel flex flex-1 overflow-y-auto">
         <form class="m-auto w-80 flex flex-col gap-3 p-2" on:submit=submit>
-            <h1 class="text-xl font-semibold">"KeepSecretsSafe"</h1>
+            <h1 class="text-xl font-semibold">"Keep Secrets Safe"</h1>
             <p class="text-sm text-muted">"The store is locked."</p>
-            <StorePicker held=false />
+            <StorePicker />
             <label for="passphrase" class="text-sm font-medium">"Passphrase"</label>
             <input
                 id="passphrase"
@@ -367,8 +459,6 @@ fn tell(notice: RwSignal<Option<String>>, lines: Vec<String>) {
 /// The open store: its secrets, and what is being done to one.
 #[component]
 fn Open(status: RwSignal<Status>, store: String) -> impl IntoView {
-    let choice = expect_context::<StoreChoice>();
-    choice.load();
     let store = StoredValue::new(store);
     provide_context(InUse(store));
     let theme = expect_context::<RwSignal<Theme>>();
@@ -411,21 +501,16 @@ fn Open(status: RwSignal<Status>, store: String) -> impl IntoView {
 
     view! {
         <header class="on-panel flex items-center gap-3 border-b border-divider px-4 py-2">
-            <h1 class="min-w-0 truncate font-semibold">"KeepSecretsSafe"</h1>
-            {move || {
-                (choice.names.get().len() > 1)
-                    .then(|| {
-                        view! {
-                            <span class="min-w-0 truncate rounded border border-control px-2 text-sm">
-                                <span class="sr-only">"Store: "</span>
-                                {store.get_value()}
-                            </span>
-                        }
-                    })
-            }}
-            <span class="whitespace-nowrap text-sm text-muted">
-                {move || format!("locks in {}", status.get().countdown())}
-            </span>
+            // The store's name wraps rather than being cut off: it says where
+            // a new secret will go.
+            <div class="min-w-0">
+                <h1 class="break-words font-semibold">
+                    {move || format!("Current Store: {}", store.get_value())}
+                </h1>
+                <p class="whitespace-nowrap text-sm text-muted">
+                    {move || format!("locks in {}", status.get().countdown())}
+                </p>
+            </div>
             // Always there, so that what is put in it is announced.
             <span role="status" class="min-w-0 truncate text-sm text-ok">
                 {move || notice.get()}
@@ -456,9 +541,6 @@ fn Open(status: RwSignal<Status>, store: String) -> impl IntoView {
         </header>
         <div class="flex min-h-0 flex-1">
             <nav class="on-panel flex w-72 min-h-0 flex-col gap-2 border-r border-divider p-3">
-                <StorePicker held=Signal::derive(move || {
-                    matches!(pane.get(), Pane::New | Pane::Edit(..) | Pane::Rename(_))
-                }) />
                 <div class="flex gap-2">
                     <input
                         type="search"

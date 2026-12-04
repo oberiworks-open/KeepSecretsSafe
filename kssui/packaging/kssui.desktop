@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
-Name=KeepSecretsSafe
+Name=Keep Secrets Safe
 Comment=Open your kss secrets store
 Exec=kssui
 Icon=kssui
