@@ -168,6 +168,11 @@
   color: var(--color-fg);
 }
 
+/* Draw the search box with our colours, not the system's. */
+input[type="search"] {
+  appearance: none;
+}
+
 /* Where the keyboard is, in every theme. */
 :focus-visible {
   outline: 2px solid var(--color-accent);
