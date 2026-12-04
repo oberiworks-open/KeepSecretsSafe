@@ -148,8 +148,10 @@ fn Locked(status: RwSignal<Status>) -> impl IntoView {
         });
     };
 
+    // In the header's colours, so the start page and the open store match.
     view! {
-        <form class="m-auto w-80 flex flex-col gap-3" on:submit=submit>
+        <div class="on-panel flex flex-1 overflow-y-auto">
+        <form class="m-auto w-80 flex flex-col gap-3 p-2" on:submit=submit>
             <h1 class="text-xl font-semibold">"KeepSecretsSafe"</h1>
             <p class="text-sm text-muted">"The store is locked."</p>
             <label for="passphrase" class="text-sm font-medium">"Passphrase"</label>
@@ -171,6 +173,7 @@ fn Locked(status: RwSignal<Status>) -> impl IntoView {
             {move || error.get().map(|e| view! { <p class=ERROR role="alert">{e}</p> })}
             <ThemePicker theme />
         </form>
+        </div>
     }
 }
 
