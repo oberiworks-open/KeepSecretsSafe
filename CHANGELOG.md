@@ -3,6 +3,13 @@
 All notable changes to this project are documented in this file,
 grouped by push and referenced by short commit SHA.
 
+## 2026-12-04 (0920aad)
+
+### Bug Fixes
+
+- kssui's boxes have labels, its confirmation is a real dialog, and messages are announced (f50b501)
+- kssui's Light theme uses a darker sky blue, with WCAG contrast (4272347)
+
 ## 2026-12-04 (92349c7)
 
 ### Features
