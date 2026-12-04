@@ -3,6 +3,12 @@
 All notable changes to this project are documented in this file,
 grouped by push and referenced by short commit SHA.
 
+## 2026-12-04 (429de60)
+
+### Features
+
+- kssui picks the store from a drop-down at unlock, and is called Keep Secrets Safe (d24b5f5)
+
 ## 2026-12-04 (df119fd)
 
 ### Features
