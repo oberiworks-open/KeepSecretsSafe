@@ -60,7 +60,7 @@ The window reopens at the size you left it, and in the same place on X11.
 Wayland does not let an application choose where its window goes. The panel is
 not affected.
 
-The window uses the Light theme, white and sky blue. At the foot of the list
+The window uses the Light theme, white and dark sky blue. At the foot of the list
 (or on the locked screen) you can choose "Dark", "High contrast" or "Follow
 system", which is Light or Dark as your system is set. The choice is
 remembered.

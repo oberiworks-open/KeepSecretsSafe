@@ -130,7 +130,8 @@ mod tests {
         assert_eq!(Theme::default(), Theme::Light);
     }
 
-    /// The colours set in the style sheet's block that starts with `selector`.
+    /// The lines setting colours in the style sheet's block that starts with
+    /// `selector`.
     fn colours(selector: &str) -> Vec<&'static str> {
         let css: &'static str = include_str!("../../ui/input.css");
         let from = css.find(selector).expect(selector);
@@ -139,7 +140,7 @@ mod tests {
             .skip(1)
             .map(str::trim)
             .take_while(|line| *line != "}")
-            .filter(|line| line.starts_with("--color-"))
+            .filter(|line| line.starts_with("--color-") || line.starts_with("--panel-"))
             .collect()
     }
 
@@ -148,6 +149,64 @@ mod tests {
         let dark = colours(":root[data-theme=\"dark\"] {");
         assert!(!dark.is_empty());
         assert_eq!(colours(":root[data-theme=\"system\"] {"), dark);
+    }
+
+    /// WCAG's relative luminance of a "#rrggbb" colour.
+    fn luminance(hex: &str) -> f64 {
+        let channel = |at: usize| {
+            let c = f64::from(u8::from_str_radix(&hex[at..at + 2], 16).expect(hex)) / 255.0;
+            if c <= 0.04045 {
+                c / 12.92
+            } else {
+                ((c + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * channel(1) + 0.7152 * channel(3) + 0.0722 * channel(5)
+    }
+
+    fn ratio(a: &str, b: &str) -> f64 {
+        let (a, b) = (luminance(a), luminance(b));
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+
+    /// WCAG 2.2, 1.4.3 (text, 4.5:1) and 1.4.11 (controls and focus, 3:1).
+    #[test]
+    fn every_theme_has_enough_contrast() {
+        let blocks: [&[&str]; 3] = [
+            &["@theme {", ":root {"],
+            &["@theme {", ":root[data-theme=\"dark\"] {"],
+            &["@theme {", ":root[data-theme=\"contrast\"] {"],
+        ];
+        for theme in blocks {
+            let set: std::collections::HashMap<&str, &str> = theme
+                .iter()
+                .flat_map(|selector| colours(selector))
+                .filter_map(|line| line.trim_end_matches(';').split_once(": "))
+                .collect();
+            let check = |text: &str, on: &str, least: f64| {
+                let got = ratio(set[text], set[on]);
+                assert!(got >= least, "{theme:?}: {text} on {on} is {got:.2}:1");
+            };
+            // The main area, then the header and sidebar.
+            for (p, surface) in [
+                ("--color-", "--color-surface"),
+                ("--panel-", "--color-panel"),
+            ] {
+                let name = |what: &str| format!("{p}{what}");
+                for text in ["fg", "muted", "danger", "ok"] {
+                    check(&name(text), surface, 4.5);
+                }
+                check(&name("fg"), &name("hover"), 4.5);
+                check(&name("on-selected"), &name("selected"), 4.5);
+                check(&name("on-accent"), &name("accent"), 4.5);
+                check(&name("on-accent"), &name("accent-hover"), 4.5);
+                check(&name("control"), surface, 3.0);
+                check(&name("accent"), surface, 3.0);
+            }
+            check("--color-on-danger", "--color-danger", 4.5);
+            // The panel's inputs are filled with its own colour.
+            assert_eq!(set["--panel-surface"], set["--color-panel"]);
+        }
     }
 
     #[test]
