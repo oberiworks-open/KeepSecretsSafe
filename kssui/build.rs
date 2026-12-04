@@ -5,6 +5,7 @@ const COMMANDS: &[&str] = &[
     "status",
     "unlock",
     "lock",
+    "stores",
     "list",
     "show",
     "add",

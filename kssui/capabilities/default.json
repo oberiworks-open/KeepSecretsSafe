@@ -8,6 +8,7 @@
     "allow-status",
     "allow-unlock",
     "allow-lock",
+    "allow-stores",
     "allow-list",
     "allow-show",
     "allow-add",

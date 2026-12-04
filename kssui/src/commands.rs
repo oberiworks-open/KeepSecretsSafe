@@ -4,8 +4,8 @@
 use crate::PanelMode;
 use keepsecretssafe::crypto::Opener;
 use keepsecretssafe::store::{Store, default_root};
-use keepsecretssafe::{SecretString, agent, ops};
-use kssui_model::{Shown, Status};
+use keepsecretssafe::{SecretString, agent, ops, stores};
+use kssui_model::{Shown, Status, Stores};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use tauri::State;
@@ -16,9 +16,84 @@ fn current() -> Status {
     }
 }
 
-/// The store `kss` would use: `KSS_STORE`, else the default.
-fn store() -> Result<Store, String> {
-    Store::open(&store_root(std::env::var_os("KSS_STORE"))?)
+/// A store the window may open: what it calls it, and where it is.
+struct Choice {
+    name: String,
+    path: PathBuf,
+}
+
+/// The default store and the named ones, as `kss store list` has them, and the
+/// one `KSS_STORE` names, which may be somewhere else altogether. Also which
+/// of them that is.
+fn choices(
+    default: &Path,
+    named: &Path,
+    set: Option<OsString>,
+) -> Result<(Vec<Choice>, Option<String>), String> {
+    let mut all: Vec<Choice> = stores::list(default, named)?
+        .into_iter()
+        .map(|info| Choice {
+            name: info.name,
+            path: info.path,
+        })
+        .collect();
+    let mut from_env = None;
+    if let Some(set) = set {
+        let text = set.to_string_lossy().into_owned();
+        let path = store_root(Some(set))?;
+        let name = match all.iter().find(|c| c.path == path) {
+            Some(listed) => listed.name.clone(),
+            None => {
+                // Never two with one name: the path tells them apart.
+                let name = if all.iter().any(|c| c.name == text) {
+                    path.display().to_string()
+                } else {
+                    text
+                };
+                all.push(Choice {
+                    name: name.clone(),
+                    path,
+                });
+                name
+            }
+        };
+        from_env = Some(name);
+    }
+    // A default store that was never made is not worth offering beside others.
+    if all.len() > 1 && !default.is_dir() && from_env.as_deref() != Some(stores::DEFAULT) {
+        all.retain(|c| c.path != default);
+    }
+    Ok((all, from_env))
+}
+
+fn available() -> Result<(Vec<Choice>, Option<String>), String> {
+    choices(
+        &default_root(None)?,
+        &stores::stores_dir()?,
+        std::env::var_os("KSS_STORE"),
+    )
+}
+
+/// The store the window calls `name`. Only one of those offered: the window
+/// cannot send a path of its own.
+fn store(name: &str) -> Result<Store, String> {
+    let (all, _) = available()?;
+    let choice = all
+        .iter()
+        .find(|c| c.name == name)
+        .ok_or_else(|| format!("no store called '{name}'"))?;
+    Store::open(&choice.path)
+}
+
+/// The stores to choose from. Their names are no secret, so this works while
+/// locked.
+#[tauri::command]
+pub fn stores() -> Result<Stores, String> {
+    let (all, from_env) = available()?;
+    Ok(Stores {
+        names: all.into_iter().map(|c| c.name).collect(),
+        from_env,
+    })
 }
 
 /// Where that store is, given what `KSS_STORE` holds: a store name or a full
@@ -53,8 +128,8 @@ pub fn lock() -> Result<Status, String> {
 }
 
 #[tauri::command]
-pub fn list() -> Result<Vec<String>, String> {
-    ops::list(&store()?)
+pub fn list(store: String) -> Result<Vec<String>, String> {
+    ops::list(&self::store(&store)?)
 }
 
 /// Every command that reads or changes a secret needs the store unlocked, so
@@ -79,25 +154,30 @@ fn clean(name: &str) -> Result<PathBuf, String> {
 /// A secret's contents. The window never asks for a passphrase on a terminal
 /// it does not have.
 #[tauri::command]
-pub fn show(name: String) -> Result<Shown, String> {
+pub fn show(store: String, name: String) -> Result<Shown, String> {
     unlocked()?;
-    let plain = ops::show(&store()?, Path::new(&name), &Opener::Agent)?;
+    let plain = ops::show(&self::store(&store)?, Path::new(&name), &Opener::Agent)?;
     Ok(Shown::from_bytes(&plain))
 }
 
 /// A new secret. A name already in the store is an error, not a replacement.
 #[tauri::command]
-pub fn add(name: String, text: String) -> Result<Vec<String>, String> {
+pub fn add(store: String, name: String, text: String) -> Result<Vec<String>, String> {
     unlocked()?;
-    let (_, lines) = ops::put(&store()?, &clean(&name)?, text.as_bytes(), false)?;
+    let (_, lines) = ops::put(
+        &self::store(&store)?,
+        &clean(&name)?,
+        text.as_bytes(),
+        false,
+    )?;
     Ok(lines)
 }
 
 /// New contents for a secret that is already there.
 #[tauri::command]
-pub fn update(name: String, text: String) -> Result<Vec<String>, String> {
+pub fn update(store: String, name: String, text: String) -> Result<Vec<String>, String> {
     unlocked()?;
-    let (store, name) = (store()?, clean(&name)?);
+    let (store, name) = (self::store(&store)?, clean(&name)?);
     if !ops::exists(&store, &name)? {
         return Err(format!("{}: not in the store", name.display()));
     }
@@ -107,15 +187,15 @@ pub fn update(name: String, text: String) -> Result<Vec<String>, String> {
 
 /// Deletes a secret. The window asks "are you sure?" before it calls this.
 #[tauri::command]
-pub fn remove(name: String) -> Result<Vec<String>, String> {
+pub fn remove(store: String, name: String) -> Result<Vec<String>, String> {
     unlocked()?;
-    ops::delete(&store()?, &clean(&name)?)
+    ops::delete(&self::store(&store)?, &clean(&name)?)
 }
 
 #[tauri::command]
-pub fn rename(from: String, to: String) -> Result<Vec<String>, String> {
+pub fn rename(store: String, from: String, to: String) -> Result<Vec<String>, String> {
     unlocked()?;
-    ops::rename(&store()?, &clean(&from)?, &clean(&to)?)
+    ops::rename(&self::store(&store)?, &clean(&from)?, &clean(&to)?)
 }
 
 /// Whether kssui was started with `--panel`.
@@ -153,6 +233,36 @@ mod tests {
         );
         assert!(root("").is_err());
         assert!(root("./here").is_err());
+    }
+
+    #[test]
+    fn the_stores_offered() {
+        use keepsecretssafe::crypto::RECIPIENT_FILE;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let (default, named) = (tmp.path().join("default"), tmp.path().join("named"));
+        let names = |set: Option<&str>| {
+            let (all, from_env) = choices(&default, &named, set.map(OsString::from)).unwrap();
+            let all: Vec<String> = all.into_iter().map(|c| c.name).collect();
+            (all, from_env)
+        };
+        // Nothing made yet: the default, so that its error can say how.
+        assert_eq!(names(None).0, ["default"]);
+
+        let marker = named.join("Work").join(RECIPIENT_FILE);
+        std::fs::create_dir_all(marker.parent().unwrap()).unwrap();
+        std::fs::write(marker, "").unwrap();
+        assert_eq!(names(None).0, ["Work"]);
+        std::fs::create_dir_all(&default).unwrap();
+        assert_eq!(names(None).0, ["default", "Work"]);
+
+        // KSS_STORE naming a listed store adds nothing; another path does.
+        let work = named.join("Work").display().to_string();
+        assert_eq!(names(Some(&work)).1.as_deref(), Some("Work"));
+        let (all, from_env) = names(Some("/mnt/usb/secrets"));
+        assert_eq!(all, ["default", "Work", "/mnt/usb/secrets"]);
+        assert_eq!(from_env.as_deref(), Some("/mnt/usb/secrets"));
+        assert!(choices(&default, &named, Some("".into())).is_err());
     }
 
     #[test]

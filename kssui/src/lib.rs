@@ -66,6 +66,7 @@ pub fn run() {
             commands::status,
             commands::unlock,
             commands::lock,
+            commands::stores,
             commands::list,
             commands::show,
             commands::add,

@@ -35,3 +35,6 @@ kssui-model = { path = "model" }
 tauri = { version = "2.12", features = ["tray-icon", "image-png"] }
 tauri-plugin-single-instance = "2"
 tauri-plugin-window-state = "2"
+
+[dev-dependencies]
+tempfile = "3"
