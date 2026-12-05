@@ -5,6 +5,10 @@ grouped by push and referenced by short commit SHA.
 
 ## 2026-12-05 (262b8db)
 
+### Breaking Changes
+
+- `kss edit` asks before replacing a secret you changed, so a script with no terminal that changes one now needs `--yes` or `-y` (a9dd1ec)
+
 ### Features
 
 - kss edit asks before replacing a secret you changed (a9dd1ec)
