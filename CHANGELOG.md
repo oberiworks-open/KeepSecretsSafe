@@ -9,10 +9,6 @@ grouped by push and referenced by short commit SHA.
 
 - kss edit asks before replacing a secret you changed (a9dd1ec)
 
-### Other Changes
-
-- add oberijoe as a code owner (83584c0)
-
 ## 2026-12-04 (429de60)
 
 ### Features
