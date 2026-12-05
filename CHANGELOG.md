@@ -15,6 +15,7 @@ grouped by release and referenced by short commit SHA.
 
 ### Other Changes
 
+- put breaking changes at the top of the 0.13.0 release notes ([df915e2](https://github.com/oberiworks-open/KeepSecretsSafe/commit/df915e2))
 - add the code owners removal to the 0.13.0 changelog ([092c1c9](https://github.com/oberiworks-open/KeepSecretsSafe/commit/092c1c9))
 - date the 0.13.0 release notes and mark the breaking change ([6db86a8](https://github.com/oberiworks-open/KeepSecretsSafe/commit/6db86a8))
 - put the code owners change back in the 0.13.0 changelog ([56164bc](https://github.com/oberiworks-open/KeepSecretsSafe/commit/56164bc))
