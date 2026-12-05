@@ -3,7 +3,7 @@
 All notable changes to this project are documented in this file,
 grouped by push and referenced by short commit SHA.
 
-## 2026-12-05 (262b8db)
+## 2026-12-05 (e8f72a1)
 
 ### Breaking Changes
 
@@ -15,6 +15,7 @@ grouped by push and referenced by short commit SHA.
 
 ### Other Changes
 
+- remove MrDClaudeBot from code owners (38421c6)
 - add oberijoe as a code owner (83584c0)
 
 ## 2026-12-04 (429de60)
