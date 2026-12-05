@@ -3,6 +3,21 @@
 All notable changes to this project are documented in this file,
 grouped by push and referenced by short commit SHA.
 
+## 2026-12-05 (e8f72a1)
+
+### Breaking Changes
+
+- `kss edit` asks before replacing a secret you changed, so a script with no terminal that changes one now needs `--yes` or `-y` (a9dd1ec)
+
+### Features
+
+- kss edit asks before replacing a secret you changed (a9dd1ec)
+
+### Other Changes
+
+- remove MrDClaudeBot from code owners (38421c6)
+- add oberijoe as a code owner (83584c0)
+
 ## 2026-12-04 (429de60)
 
 ### Features
