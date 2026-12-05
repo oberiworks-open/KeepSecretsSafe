@@ -1,13 +1,17 @@
 # KeepSecretsSafe
 
-## v0.12.0
+## v0.13.0
+
+Released 2026-12-05.
 
 ### Features
 
-- kssui picks the store from a drop-down at unlock, and is called Keep Secrets Safe
+- kss edit asks before replacing a secret you changed
 
-### Changing store now means locking first
+### Breaking changes
 
-In kssui the store is chosen on the locked screen only. To change it, press
-"Lock now", choose another and unlock. Run `install.sh` to see the new name,
-Keep Secrets Safe, in your launcher.
+Scripts that use `kss edit` need `--yes`.
+
+`kss edit` now asks before it replaces a secret you changed. A script with no
+terminal that changes an existing secret this way will stop with an error, and
+change nothing, until it passes `--yes` (or `-y`).
