@@ -3,6 +3,16 @@
 All notable changes to this project are documented in this file,
 grouped by push and referenced by short commit SHA.
 
+## 2026-12-05 (262b8db)
+
+### Features
+
+- kss edit asks before replacing a secret you changed (a9dd1ec)
+
+### Other Changes
+
+- add oberijoe as a code owner (83584c0)
+
 ## 2026-12-04 (429de60)
 
 ### Features
