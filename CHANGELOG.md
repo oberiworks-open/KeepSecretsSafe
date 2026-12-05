@@ -1,9 +1,9 @@
 # KeepSecretsSafe
 
 All notable changes to this project are documented in this file,
-grouped by push and referenced by short commit SHA.
+grouped by release and referenced by short commit SHA.
 
-## 2026-12-05 (e8f72a1)
+## v0.13.0, 2026-12-05 (e8f72a1)
 
 ### Breaking Changes
 
@@ -15,16 +15,25 @@ grouped by push and referenced by short commit SHA.
 
 ### Other Changes
 
+- add the code owners removal to the 0.13.0 changelog (092c1c9)
+- date the 0.13.0 release notes and mark the breaking change (6db86a8)
+- put the code owners change back in the 0.13.0 changelog (56164bc)
+- leave the code owners change out of the 0.13.0 changelog (f7608c2)
+- release notes for 0.13.0 (58ec841)
 - remove MrDClaudeBot from code owners (38421c6)
 - add oberijoe as a code owner (83584c0)
 
-## 2026-12-04 (429de60)
+## v0.12.0, 2026-12-04 (429de60)
 
 ### Features
 
 - kssui picks the store from a drop-down at unlock, and is called Keep Secrets Safe (d24b5f5)
 
-## 2026-12-04 (df119fd)
+### Other Changes
+
+- release notes for 0.12.0 (d7eef18)
+
+## v0.11.0, 2026-12-04 (df119fd)
 
 ### Features
 
@@ -34,39 +43,63 @@ grouped by push and referenced by short commit SHA.
 
 - kssui opens the store KSS_STORE names (42e9fe2)
 
-## 2026-12-04 (bb95ccd)
+### Other Changes
+
+- release notes for 0.11.0 (4de95fa)
+
+## v0.10.2, 2026-12-04 (bb95ccd)
 
 ### Bug Fixes
 
 - kssui's theme choice is readable: buttons in place of the dropdown (1541d19)
 - kssui's start page matches the header and sidebar (7102bab)
 
-## 2026-12-04 (0920aad)
+### Other Changes
+
+- release notes for 0.10.2 (c11080a)
+
+## v0.10.1, 2026-12-04 (0920aad)
 
 ### Bug Fixes
 
 - kssui's boxes have labels, its confirmation is a real dialog, and messages are announced (f50b501)
 - kssui's Light theme uses a darker sky blue, with WCAG contrast (4272347)
 
-## 2026-12-04 (92349c7)
+### Other Changes
+
+- release notes for 0.10.1 (b8bd022)
+
+## v0.10.0, 2026-12-04 (92349c7)
 
 ### Features
 
 - kssui has colour themes: Light, Dark, High contrast and Follow system (04d2b64)
 
-## 2026-12-04 (cec79d9)
+### Other Changes
+
+- release notes for 0.10.0 (2c5a683)
+
+## v0.9.1, 2026-12-04 (cec79d9)
 
 ### Bug Fixes
 
 - install.sh refreshes the icon cache, so kssui's padlock shows in the dock (a8b8270)
 
-## 2026-12-03 (df9de3a)
+### Other Changes
+
+- release notes for 0.9.1 (a18000f)
+
+## v0.9.0, 2026-12-03 (df9de3a)
 
 ### Features
 
 - release archives are named with their version (17e4366)
 
-## 2026-12-03 (e182857)
+### Other Changes
+
+- release notes for 0.9.0 (a4fe917)
+
+## v0.8.0, 2026-12-03 (e182857)
 
 ### Features
 
@@ -77,7 +110,11 @@ grouped by push and referenced by short commit SHA.
 
 - the selected secret in kssui stays readable in dark mode (b851354)
 
-## 2026-12-03 (90bc5a4)
+### Other Changes
+
+- release notes for 0.8.0 (9320a19)
+
+## v0.7.0, 2026-12-03 (90bc5a4)
 
 ### Features
 
@@ -87,7 +124,11 @@ grouped by push and referenced by short commit SHA.
 
 - kssui's Edit button works without Reveal, and Save and Cancel stay in sight (e27e03d)
 
-## 2026-12-02 (19ca197)
+### Other Changes
+
+- release notes for 0.7.0 (b6bd2a6)
+
+## v0.6.1, 2026-12-02 (19ca197)
 
 ### Bug Fixes
 
@@ -95,9 +136,10 @@ grouped by push and referenced by short commit SHA.
 
 ### Other Changes
 
+- release notes for 0.6.1 (93434cc)
 - name the release notes branch release/X-Y-Z, not with dots (962c350)
 
-## 2026-12-02 (c5c6186)
+## v0.6.0, 2026-12-02 (c5c6186)
 
 ### Features
 
@@ -105,6 +147,8 @@ grouped by push and referenced by short commit SHA.
 
 ### Other Changes
 
+- let the release builds upload, and let cleanup find the repository (4b7d3d1)
+- release notes for 0.6.0 (edee9ba)
 - contributing guide, conventional commits and how a release is made (747d964)
 - release from a committed RELEASE_NOTES.md, all builds or nothing (f80c51a)
 - build, test and release kssui in CI (ticket 006) (c0efd5e)
@@ -115,3 +159,65 @@ grouped by push and referenced by short commit SHA.
 - move add, delete and rename into a shared ops module (ticket 006) (495eb9c)
 - split kss into a library and the CLI so kssui can share it (ticket 006) (06e3b71)
 
+## v0.5.1, 2026-12-01 (7edce93)
+
+### Bug Fixes
+
+- read a key file whose line breaks were lost in a password manager (ticket 022) (c1a7b76)
+
+### Other Changes
+
+- say --git is a local repository only, and how to add a private remote (ticket 021) (07c4f82)
+
+## v0.5.0, 2026-12-01 (710427b)
+
+### Features
+
+- kss store and kss secret commands (ticket 020) (cc40ccf)
+
+## v0.4.1, 2026-11-30 (d81d3f5)
+
+### Bug Fixes
+
+- seal the key file at a fixed scrypt cost so kss can always open it (ticket 019) (9c8173a)
+
+## v0.4.0, 2026-11-30 (5c01ccf)
+
+### Features
+
+- a second store reuses your key, and stores never land in the current folder (ticket 017) (848432d)
+
+## v0.3.1, 2026-11-30 (cad667e)
+
+### Bug Fixes
+
+- kss init --git works on an existing store (ticket 016) (2f8352c)
+
+## v0.3.0, 2026-11-30 (7794547)
+
+### Features
+
+- kss mv renames or moves a file or folder, never overwriting (ticket 014) (18db604)
+
+## v0.2.0, 2026-11-30 (0a8facc)
+
+### Features
+
+- one passphrase-protected store that locks on screen lock and sleep (ticket 013) (05afa45)
+
+### Other Changes
+
+- README section for using one store on several machines (ticket 013) (9838d2b)
+- stop recommending a backup key (ticket 004) (ad8ad8a)
+- point Cargo.toml repository at oberiworks-open (5308774)
+
+## v0.1.0, 2026-11-30 (5467ee0)
+
+### Other Changes
+
+- license holder is OberiWorks and KeepSecretsSafe contributors (ticket 007) (4fd0407)
+- cargo fmt store.rs (889021b)
+- CI and release workflows for Linux amd64 and arm64 (0989a66)
+- cargo fmt (81640f8)
+- Initial implementation (73bb788)
+- Initial commit (f26ee8a)
