@@ -13,6 +13,7 @@
 //! core dumps) and locks its memory, the key included, out of swap.
 
 use crate::crypto::{ask_and_open_key, decrypt_with, open_key_file, parse_key, Plain};
+
 use age::secrecy::SecretString;
 use age::Identity;
 use std::io::{Read, Write};
@@ -30,6 +31,7 @@ const ERR: u8 = 1;
 const DECRYPT: u8 = b'D';
 const STATUS: u8 = b'S';
 const LOCK: u8 = b'L';
+const PUBLIC: u8 = b'P';
 /// The largest message either side accepts.
 const MAX_FRAME: usize = 256 << 20;
 
@@ -181,6 +183,23 @@ pub fn remaining() -> Option<Duration> {
     Some(Duration::from_secs(u64::from_be_bytes(bytes)))
 }
 
+/// The public keys of the key the agent holds, if one is running.
+pub fn public_keys() -> Vec<String> {
+    request(PUBLIC, b"")
+        .map(|body| {
+            String::from_utf8_lossy(&body)
+                .lines()
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Whether the agent holds the key for the public key `public`.
+pub fn holds(public: &str) -> bool {
+    public_keys().iter().any(|k| k == public)
+}
+
 /// Decrypts an age file through the agent.
 pub fn decrypt(ciphertext: &[u8]) -> Result<Plain, String> {
     request(DECRYPT, ciphertext)
@@ -205,23 +224,40 @@ pub fn status() -> Result<Vec<String>, String> {
 
 /// `kss unlock`: ask for the passphrase here, open the store's key, then hand it
 /// to a background agent over a pipe (never a file).
-pub fn unlock(timeout: Option<&str>) -> Result<Vec<String>, String> {
+pub fn unlock(root: &Path, timeout: Option<&str>) -> Result<Vec<String>, String> {
     // Fail before asking if there is nothing to unlock.
     check_can_unlock(timeout)?;
-    start(ask_and_open_key()?, timeout)
+    start(ask_and_open_key(root)?, timeout)
 }
 
 /// Like `unlock`, with a passphrase the caller already has, for `kssui`.
-pub fn unlock_with(passphrase: SecretString, timeout: Option<&str>) -> Result<Vec<String>, String> {
-    check_can_unlock(timeout)?;
-    start(open_key_file(passphrase)?, timeout)
+pub fn unlock_with(
+    root: &Path,
+    passphrase: SecretString,
+    timeout: Option<&str>,
+) -> Result<Vec<String>, String> {
+    lock_after(timeout)?;
+    check_socket_path(&socket_path()?)?;
+    let key = open_key_file(root, passphrase)?;
+    // A window that unlocks another store means to swap keys, and has the
+    // right passphrase for it: so let go of the one held now, once the new
+    // passphrase has proved good.
+    if is_running() {
+        let public = parse_key(&key)?[0].to_public().to_string();
+        if holds(&public) {
+            return Ok(vec!["already unlocked".to_string()]);
+        }
+        lock()?;
+    }
+    start(key, timeout)
 }
 
 fn check_can_unlock(timeout: Option<&str>) -> Result<(), String> {
     lock_after(timeout)?;
     if let Some(left) = remaining() {
         return Err(format!(
-            "already unlocked (locks in {}); `kss lock` first to start again",
+            "already unlocked (locks in {}); the agent holds one key at a time, so \
+             `kss lock` first to unlock another store or start again",
             human(left)
         ));
     }
@@ -330,6 +366,17 @@ fn handle(stream: &mut UnixStream, keys: &Keys, lock_at: u64) -> bool {
                 Ok(plain) => write_frame(stream, OK, &plain),
                 Err(e) => write_frame(stream, ERR, e.as_bytes()),
             };
+            false
+        }
+        PUBLIC => {
+            let guard = keys.lock().unwrap_or_else(|p| p.into_inner());
+            let list: Vec<String> = guard
+                .iter()
+                .flatten()
+                .map(|i| i.to_public().to_string())
+                .collect();
+            drop(guard);
+            let _ = write_frame(stream, OK, list.join("\n").as_bytes());
             false
         }
         STATUS => {

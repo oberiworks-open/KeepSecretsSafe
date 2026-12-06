@@ -122,9 +122,11 @@ pub fn App() -> impl IntoView {
     // and rebuilding the screen then would empty the passphrase box and lose
     // the selected secret.
     let screen = Memo::new(move |_| {
-        let unlocked = status.get().unlocked();
+        // A store with a key of its own is open only while its key is.
+        let current = choice.current.get();
+        let unlocked = status.with(|s| s.open_for(current.as_deref()));
         // Choosing a store on the locked screen must not rebuild it.
-        (unlocked, unlocked.then(|| choice.current.get()).flatten())
+        (unlocked, unlocked.then_some(current).flatten())
     });
 
     view! {
@@ -366,7 +368,8 @@ fn ThemePicker(theme: RwSignal<Theme>) -> impl IntoView {
 #[component]
 fn Locked(status: RwSignal<Status>) -> impl IntoView {
     let theme = expect_context::<RwSignal<Theme>>();
-    expect_context::<StoreChoice>().load();
+    let choice = expect_context::<StoreChoice>();
+    choice.load();
     let passphrase = RwSignal::new(String::new());
     let error = RwSignal::new(None::<String>);
     let busy = RwSignal::new(false);
@@ -379,8 +382,9 @@ fn Locked(status: RwSignal<Status>) -> impl IntoView {
         busy.set(true);
         error.set(None);
         let typed = passphrase.get();
+        let chosen = choice.current.get_untracked().unwrap_or_default();
         spawn_local(async move {
-            match api::unlock(&typed).await {
+            match api::unlock(&chosen, &typed).await {
                 Ok(now) => status.set(now),
                 Err(e) => error.set(Some(e)),
             }

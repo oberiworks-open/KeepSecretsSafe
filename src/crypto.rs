@@ -48,6 +48,39 @@ pub fn identity_path() -> Result<PathBuf, String> {
         .ok_or_else(|| "cannot find your config directory: set KSS_IDENTITY".to_string())
 }
 
+/// Where a store's own key file is kept: `keys/` beside the old shared key
+/// file, one file per store, named by the store's public key. A store's
+/// `.kss/recipient` says which, so renaming or moving the store loses nothing.
+pub fn keys_dir() -> Result<PathBuf, String> {
+    config_dir()
+        .map(|c| c.join("keepsecretssafe").join("keys"))
+        .ok_or_else(|| "cannot find your config directory: set KSS_IDENTITY".to_string())
+}
+
+/// The key file that opens the store at `root`: `KSS_IDENTITY` if set, else
+/// the store's own file in `keys/`, else the old shared key file that stores
+/// made before each got its own still use.
+pub fn store_key_path(root: &Path) -> Result<PathBuf, String> {
+    if std::env::var_os("KSS_IDENTITY").is_some_and(|p| !p.is_empty()) {
+        return identity_path();
+    }
+    Ok(pick_key_path(
+        &keys_dir()?,
+        &recipient(root)?.to_string(),
+        identity_path()?,
+    ))
+}
+
+/// The store's own key file in `keys` if it has one, else `shared`.
+fn pick_key_path(keys: &Path, public: &str, shared: PathBuf) -> PathBuf {
+    let own = keys.join(public);
+    if own.exists() {
+        own
+    } else {
+        shared
+    }
+}
+
 // ---- the passphrase -------------------------------------------------------
 
 /// Asks for a passphrase on the terminal. Never through a pinentry dialog:
@@ -204,19 +237,18 @@ pub fn open_key(key_file: &[u8], passphrase: SecretString) -> Result<Zeroizing<S
 
 /// The store's key, from the key file, asking for the passphrase on the
 /// terminal.
-pub fn ask_and_open_key() -> Result<Zeroizing<String>, String> {
-    open_key_file(ask_passphrase("Passphrase")?)
+pub fn ask_and_open_key(root: &Path) -> Result<Zeroizing<String>, String> {
+    open_key_file(root, ask_passphrase("Passphrase")?)
 }
 
 /// The store's key, from the key file, opened with `passphrase`. For a front
 /// end that has its own way to ask, such as `kssui`.
-pub fn open_key_file(passphrase: SecretString) -> Result<Zeroizing<String>, String> {
-    let file = identity_path()?;
+pub fn open_key_file(root: &Path, passphrase: SecretString) -> Result<Zeroizing<String>, String> {
+    let file = store_key_path(root)?;
     let bytes = std::fs::read(&file).map_err(|e| {
         format!(
             "no key at {} ({e}). Copy your key file there from your backup, or point \
-             KSS_IDENTITY at it. `kss init` makes a new one, but it cannot open an \
-             existing store",
+             KSS_IDENTITY at it. A new key cannot open an existing store",
             file.display()
         )
     })?;
@@ -280,12 +312,18 @@ pub enum Opener {
 }
 
 impl Opener {
-    pub fn load() -> Result<Opener, String> {
+    /// For the store at `root`: the agent if it holds that store's key, else
+    /// this process, asking for the passphrase.
+    pub fn load(root: &Path) -> Result<Opener, String> {
         if crate::agent::is_running() {
-            return Ok(Opener::Agent);
+            if crate::agent::holds(&recipient(root)?.to_string()) {
+                return Ok(Opener::Agent);
+            }
+            eprintln!("kss: the unlocked key is for another store; this one has its own");
+        } else {
+            eprintln!("kss: locked; `kss unlock` keeps it open so you are not asked each time");
         }
-        eprintln!("kss: locked; `kss unlock` keeps it open so you are not asked each time");
-        Ok(Opener::Local(parse_key(&ask_and_open_key()?)?))
+        Ok(Opener::Local(parse_key(&ask_and_open_key(root)?)?))
     }
 
     /// Decrypts an age file held in memory.
@@ -419,6 +457,20 @@ mod tests {
             assert_eq!(tidy_armor(junk), junk);
         }
         assert!(open_key(b"not a key at all", secret("correct horse")).is_err());
+    }
+
+    #[test]
+    fn a_store_uses_its_own_key_file_else_the_shared_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let shared = dir.path().join("identity");
+        assert_eq!(pick_key_path(dir.path(), "age1abc", shared.clone()), shared);
+        std::fs::write(dir.path().join("age1abc"), b"x").unwrap();
+        assert_eq!(
+            pick_key_path(dir.path(), "age1abc", shared.clone()),
+            dir.path().join("age1abc")
+        );
+        // Another store's key does not stand in for this one's.
+        assert_eq!(pick_key_path(dir.path(), "age1xyz", shared.clone()), shared);
     }
 
     #[test]

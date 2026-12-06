@@ -24,6 +24,7 @@ struct NoArgs;
 
 #[derive(Serialize)]
 struct Unlock<'a> {
+    store: &'a str,
     passphrase: &'a str,
 }
 
@@ -56,8 +57,8 @@ pub async fn status() -> Result<Status, String> {
     call("status", &NoArgs).await
 }
 
-pub async fn unlock(passphrase: &str) -> Result<Status, String> {
-    call("unlock", &Unlock { passphrase }).await
+pub async fn unlock(store: &str, passphrase: &str) -> Result<Status, String> {
+    call("unlock", &Unlock { store, passphrase }).await
 }
 
 pub async fn lock() -> Result<Status, String> {

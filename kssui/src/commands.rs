@@ -11,8 +11,25 @@ use std::path::{Path, PathBuf};
 use tauri::State;
 
 fn current() -> Status {
+    let locks_in_secs = agent::remaining().map(|left| left.as_secs());
+    let held = agent::public_keys();
+    let open = if locks_in_secs.is_some() {
+        available()
+            .map(|(all, _)| all)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|c| {
+                keepsecretssafe::crypto::recipient(&c.path)
+                    .is_ok_and(|r| held.contains(&r.to_string()))
+            })
+            .map(|c| c.name)
+            .collect()
+    } else {
+        Vec::new()
+    };
     Status {
-        locks_in_secs: agent::remaining().map(|left| left.as_secs()),
+        locks_in_secs,
+        open,
     }
 }
 
@@ -113,11 +130,12 @@ pub fn status() -> Status {
     current()
 }
 
-/// Opens the store's key with `passphrase` and starts the agent, the same one
+/// Opens the chosen store's key with `passphrase` and starts the agent, the same one
 /// `kss unlock` starts, so the command line is unlocked too.
 #[tauri::command]
-pub fn unlock(passphrase: String) -> Result<Status, String> {
-    agent::unlock_with(SecretString::from(passphrase), None)?;
+pub fn unlock(store: String, passphrase: String) -> Result<Status, String> {
+    let store = self::store(&store)?;
+    agent::unlock_with(&store.root, SecretString::from(passphrase), None)?;
     Ok(current())
 }
 

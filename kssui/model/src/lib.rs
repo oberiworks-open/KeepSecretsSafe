@@ -3,17 +3,28 @@
 use serde::{Deserialize, Serialize};
 
 /// Whether the store is open, and for how long.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Status {
     /// Seconds until the agent locks the store again; `None` when it is locked.
     pub locks_in_secs: Option<u64>,
+    /// The stores the unlocked key opens: one key at a time is unlocked, and a
+    /// store with a key of its own is open only while its key is.
+    #[serde(default)]
+    pub open: Vec<String>,
 }
 
 impl Status {
     pub fn locked() -> Status {
         Status {
             locks_in_secs: None,
+            open: Vec::new(),
         }
+    }
+
+    /// Whether `store` can be read now. With no store chosen, whether
+    /// anything is unlocked.
+    pub fn open_for(&self, store: Option<&str>) -> bool {
+        self.unlocked() && store.is_none_or(|s| self.open.iter().any(|o| o == s))
     }
 
     pub fn unlocked(&self) -> bool {
@@ -132,10 +143,23 @@ mod tests {
     }
 
     #[test]
+    fn a_store_is_open_only_while_its_own_key_is_unlocked() {
+        let status = Status {
+            locks_in_secs: Some(60),
+            open: vec!["work".to_string()],
+        };
+        assert!(status.open_for(Some("work")));
+        assert!(!status.open_for(Some("home")));
+        assert!(status.open_for(None));
+        assert!(!Status::locked().open_for(Some("work")));
+    }
+
+    #[test]
     fn the_countdown_reads_like_kss_status() {
         let left = |s| {
             Status {
                 locks_in_secs: Some(s),
+                open: Vec::new(),
             }
             .countdown()
         };

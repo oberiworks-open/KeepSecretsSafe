@@ -88,7 +88,7 @@ pub fn edit(
 ) -> Result<Option<Edited>, String> {
     let (path, original) = match store.resolve(name)? {
         Some(path) => {
-            let plain = Opener::load()?
+            let plain = Opener::load(&store.root)?
                 .decrypt(&read(&path)?)
                 .map_err(|e| format!("{}: cannot decrypt: {e}", store.name(&path)))?;
             (path, Some(plain))
