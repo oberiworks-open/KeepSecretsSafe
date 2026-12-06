@@ -1,117 +1,224 @@
 # KeepSecretsSafe
 
 All notable changes to this project are documented in this file,
-grouped by push and referenced by short commit SHA.
+grouped by release and referenced by short commit SHA.
 
-## 2026-12-05 (e8f72a1)
+## v0.13.0, 2026-12-05 ([e8f72a1](https://github.com/oberiworks-open/KeepSecretsSafe/commit/e8f72a1))
 
 ### Breaking Changes
 
-- `kss edit` asks before replacing a secret you changed, so a script with no terminal that changes one now needs `--yes` or `-y` (a9dd1ec)
+- `kss edit` asks before replacing a secret you changed, so a script with no terminal that changes one now needs `--yes` or `-y` ([a9dd1ec](https://github.com/oberiworks-open/KeepSecretsSafe/commit/a9dd1ec))
 
 ### Features
 
-- kss edit asks before replacing a secret you changed (a9dd1ec)
+- kss edit asks before replacing a secret you changed ([a9dd1ec](https://github.com/oberiworks-open/KeepSecretsSafe/commit/a9dd1ec))
 
 ### Other Changes
 
-- remove MrDClaudeBot from code owners (38421c6)
-- add oberijoe as a code owner (83584c0)
+- put breaking changes at the top of the 0.13.0 release notes ([df915e2](https://github.com/oberiworks-open/KeepSecretsSafe/commit/df915e2))
+- add the code owners removal to the 0.13.0 changelog ([092c1c9](https://github.com/oberiworks-open/KeepSecretsSafe/commit/092c1c9))
+- date the 0.13.0 release notes and mark the breaking change ([6db86a8](https://github.com/oberiworks-open/KeepSecretsSafe/commit/6db86a8))
+- put the code owners change back in the 0.13.0 changelog ([56164bc](https://github.com/oberiworks-open/KeepSecretsSafe/commit/56164bc))
+- leave the code owners change out of the 0.13.0 changelog ([f7608c2](https://github.com/oberiworks-open/KeepSecretsSafe/commit/f7608c2))
+- release notes for 0.13.0 ([58ec841](https://github.com/oberiworks-open/KeepSecretsSafe/commit/58ec841))
+- remove MrDClaudeBot from code owners ([38421c6](https://github.com/oberiworks-open/KeepSecretsSafe/commit/38421c6))
+- add oberijoe as a code owner ([83584c0](https://github.com/oberiworks-open/KeepSecretsSafe/commit/83584c0))
 
-## 2026-12-04 (429de60)
-
-### Features
-
-- kssui picks the store from a drop-down at unlock, and is called Keep Secrets Safe (d24b5f5)
-
-## 2026-12-04 (df119fd)
-
-### Features
-
-- choose a store in kssui, before or after unlocking (8e0e4ca)
-
-### Bug Fixes
-
-- kssui opens the store KSS_STORE names (42e9fe2)
-
-## 2026-12-04 (bb95ccd)
-
-### Bug Fixes
-
-- kssui's theme choice is readable: buttons in place of the dropdown (1541d19)
-- kssui's start page matches the header and sidebar (7102bab)
-
-## 2026-12-04 (0920aad)
-
-### Bug Fixes
-
-- kssui's boxes have labels, its confirmation is a real dialog, and messages are announced (f50b501)
-- kssui's Light theme uses a darker sky blue, with WCAG contrast (4272347)
-
-## 2026-12-04 (92349c7)
+## v0.12.0, 2026-12-04 ([429de60](https://github.com/oberiworks-open/KeepSecretsSafe/commit/429de60))
 
 ### Features
 
-- kssui has colour themes: Light, Dark, High contrast and Follow system (04d2b64)
-
-## 2026-12-04 (cec79d9)
-
-### Bug Fixes
-
-- install.sh refreshes the icon cache, so kssui's padlock shows in the dock (a8b8270)
-
-## 2026-12-03 (df9de3a)
-
-### Features
-
-- release archives are named with their version (17e4366)
-
-## 2026-12-03 (e182857)
-
-### Features
-
-- install.sh gives kssui a launcher entry and a padlock icon in the dock (7f93319)
-- kssui remembers its window's size and position (27daddd)
-
-### Bug Fixes
-
-- the selected secret in kssui stays readable in dark mode (b851354)
-
-## 2026-12-03 (90bc5a4)
-
-### Features
-
-- one release archive with kss, kssui, the release notes and an uninstall script (84fc574)
-
-### Bug Fixes
-
-- kssui's Edit button works without Reveal, and Save and Cancel stay in sight (e27e03d)
-
-## 2026-12-02 (19ca197)
-
-### Bug Fixes
-
-- kssui no longer rebuilds its screen every second, which emptied the passphrase box (7e9e1de)
+- kssui picks the store from a drop-down at unlock, and is called Keep Secrets Safe ([d24b5f5](https://github.com/oberiworks-open/KeepSecretsSafe/commit/d24b5f5))
 
 ### Other Changes
 
-- name the release notes branch release/X-Y-Z, not with dots (962c350)
+- release notes for 0.12.0 ([d7eef18](https://github.com/oberiworks-open/KeepSecretsSafe/commit/d7eef18))
 
-## 2026-12-02 (c5c6186)
+## v0.11.0, 2026-12-04 ([df119fd](https://github.com/oberiworks-open/KeepSecretsSafe/commit/df119fd))
 
 ### Features
 
-- kssui --version and --help, the same version as kss (ed3e875)
+- choose a store in kssui, before or after unlocking ([8e0e4ca](https://github.com/oberiworks-open/KeepSecretsSafe/commit/8e0e4ca))
+
+### Bug Fixes
+
+- kssui opens the store KSS_STORE names ([42e9fe2](https://github.com/oberiworks-open/KeepSecretsSafe/commit/42e9fe2))
 
 ### Other Changes
 
-- contributing guide, conventional commits and how a release is made (747d964)
-- release from a committed RELEASE_NOTES.md, all builds or nothing (f80c51a)
-- build, test and release kssui in CI (ticket 006) (c0efd5e)
-- kssui --panel, a tray icon and a small panel, and one kssui at a time (ticket 006) (569f643)
-- add, edit, rename and delete secrets in kssui, with confirmation (ticket 006) (12e0acb)
-- kssui, a desktop window that unlocks the store and lists its secrets (ticket 006) (9440cf4)
-- unlock with a passphrase the caller already has, for kssui (ticket 006) (6bfc00a)
-- move add, delete and rename into a shared ops module (ticket 006) (495eb9c)
-- split kss into a library and the CLI so kssui can share it (ticket 006) (06e3b71)
+- release notes for 0.11.0 ([4de95fa](https://github.com/oberiworks-open/KeepSecretsSafe/commit/4de95fa))
 
+## v0.10.2, 2026-12-04 ([bb95ccd](https://github.com/oberiworks-open/KeepSecretsSafe/commit/bb95ccd))
+
+### Bug Fixes
+
+- kssui's theme choice is readable: buttons in place of the dropdown ([1541d19](https://github.com/oberiworks-open/KeepSecretsSafe/commit/1541d19))
+- kssui's start page matches the header and sidebar ([7102bab](https://github.com/oberiworks-open/KeepSecretsSafe/commit/7102bab))
+
+### Other Changes
+
+- release notes for 0.10.2 ([c11080a](https://github.com/oberiworks-open/KeepSecretsSafe/commit/c11080a))
+
+## v0.10.1, 2026-12-04 ([0920aad](https://github.com/oberiworks-open/KeepSecretsSafe/commit/0920aad))
+
+### Bug Fixes
+
+- kssui's boxes have labels, its confirmation is a real dialog, and messages are announced ([f50b501](https://github.com/oberiworks-open/KeepSecretsSafe/commit/f50b501))
+- kssui's Light theme uses a darker sky blue, with WCAG contrast ([4272347](https://github.com/oberiworks-open/KeepSecretsSafe/commit/4272347))
+
+### Other Changes
+
+- release notes for 0.10.1 ([b8bd022](https://github.com/oberiworks-open/KeepSecretsSafe/commit/b8bd022))
+
+## v0.10.0, 2026-12-04 ([92349c7](https://github.com/oberiworks-open/KeepSecretsSafe/commit/92349c7))
+
+### Features
+
+- kssui has colour themes: Light, Dark, High contrast and Follow system ([04d2b64](https://github.com/oberiworks-open/KeepSecretsSafe/commit/04d2b64))
+
+### Other Changes
+
+- release notes for 0.10.0 ([2c5a683](https://github.com/oberiworks-open/KeepSecretsSafe/commit/2c5a683))
+
+## v0.9.1, 2026-12-04 ([cec79d9](https://github.com/oberiworks-open/KeepSecretsSafe/commit/cec79d9))
+
+### Bug Fixes
+
+- install.sh refreshes the icon cache, so kssui's padlock shows in the dock ([a8b8270](https://github.com/oberiworks-open/KeepSecretsSafe/commit/a8b8270))
+
+### Other Changes
+
+- release notes for 0.9.1 ([a18000f](https://github.com/oberiworks-open/KeepSecretsSafe/commit/a18000f))
+
+## v0.9.0, 2026-12-03 ([df9de3a](https://github.com/oberiworks-open/KeepSecretsSafe/commit/df9de3a))
+
+### Features
+
+- release archives are named with their version ([17e4366](https://github.com/oberiworks-open/KeepSecretsSafe/commit/17e4366))
+
+### Other Changes
+
+- release notes for 0.9.0 ([a4fe917](https://github.com/oberiworks-open/KeepSecretsSafe/commit/a4fe917))
+
+## v0.8.0, 2026-12-03 ([e182857](https://github.com/oberiworks-open/KeepSecretsSafe/commit/e182857))
+
+### Features
+
+- install.sh gives kssui a launcher entry and a padlock icon in the dock ([7f93319](https://github.com/oberiworks-open/KeepSecretsSafe/commit/7f93319))
+- kssui remembers its window's size and position ([27daddd](https://github.com/oberiworks-open/KeepSecretsSafe/commit/27daddd))
+
+### Bug Fixes
+
+- the selected secret in kssui stays readable in dark mode ([b851354](https://github.com/oberiworks-open/KeepSecretsSafe/commit/b851354))
+
+### Other Changes
+
+- release notes for 0.8.0 ([9320a19](https://github.com/oberiworks-open/KeepSecretsSafe/commit/9320a19))
+
+## v0.7.0, 2026-12-03 ([90bc5a4](https://github.com/oberiworks-open/KeepSecretsSafe/commit/90bc5a4))
+
+### Features
+
+- one release archive with kss, kssui, the release notes and an uninstall script ([84fc574](https://github.com/oberiworks-open/KeepSecretsSafe/commit/84fc574))
+
+### Bug Fixes
+
+- kssui's Edit button works without Reveal, and Save and Cancel stay in sight ([e27e03d](https://github.com/oberiworks-open/KeepSecretsSafe/commit/e27e03d))
+
+### Other Changes
+
+- release notes for 0.7.0 ([b6bd2a6](https://github.com/oberiworks-open/KeepSecretsSafe/commit/b6bd2a6))
+
+## v0.6.1, 2026-12-02 ([19ca197](https://github.com/oberiworks-open/KeepSecretsSafe/commit/19ca197))
+
+### Bug Fixes
+
+- kssui no longer rebuilds its screen every second, which emptied the passphrase box ([7e9e1de](https://github.com/oberiworks-open/KeepSecretsSafe/commit/7e9e1de))
+
+### Other Changes
+
+- release notes for 0.6.1 ([93434cc](https://github.com/oberiworks-open/KeepSecretsSafe/commit/93434cc))
+- name the release notes branch release/X-Y-Z, not with dots ([962c350](https://github.com/oberiworks-open/KeepSecretsSafe/commit/962c350))
+
+## v0.6.0, 2026-12-02 ([c5c6186](https://github.com/oberiworks-open/KeepSecretsSafe/commit/c5c6186))
+
+### Features
+
+- kssui --version and --help, the same version as kss ([ed3e875](https://github.com/oberiworks-open/KeepSecretsSafe/commit/ed3e875))
+
+### Other Changes
+
+- let the release builds upload, and let cleanup find the repository ([4b7d3d1](https://github.com/oberiworks-open/KeepSecretsSafe/commit/4b7d3d1))
+- release notes for 0.6.0 ([edee9ba](https://github.com/oberiworks-open/KeepSecretsSafe/commit/edee9ba))
+- contributing guide, conventional commits and how a release is made ([747d964](https://github.com/oberiworks-open/KeepSecretsSafe/commit/747d964))
+- release from a committed RELEASE_NOTES.md, all builds or nothing ([f80c51a](https://github.com/oberiworks-open/KeepSecretsSafe/commit/f80c51a))
+- build, test and release kssui in CI (ticket 006) ([c0efd5e](https://github.com/oberiworks-open/KeepSecretsSafe/commit/c0efd5e))
+- kssui --panel, a tray icon and a small panel, and one kssui at a time (ticket 006) ([569f643](https://github.com/oberiworks-open/KeepSecretsSafe/commit/569f643))
+- add, edit, rename and delete secrets in kssui, with confirmation (ticket 006) ([12e0acb](https://github.com/oberiworks-open/KeepSecretsSafe/commit/12e0acb))
+- kssui, a desktop window that unlocks the store and lists its secrets (ticket 006) ([9440cf4](https://github.com/oberiworks-open/KeepSecretsSafe/commit/9440cf4))
+- unlock with a passphrase the caller already has, for kssui (ticket 006) ([6bfc00a](https://github.com/oberiworks-open/KeepSecretsSafe/commit/6bfc00a))
+- move add, delete and rename into a shared ops module (ticket 006) ([495eb9c](https://github.com/oberiworks-open/KeepSecretsSafe/commit/495eb9c))
+- split kss into a library and the CLI so kssui can share it (ticket 006) ([06e3b71](https://github.com/oberiworks-open/KeepSecretsSafe/commit/06e3b71))
+
+## v0.5.1, 2026-12-01 ([7edce93](https://github.com/oberiworks-open/KeepSecretsSafe/commit/7edce93))
+
+### Bug Fixes
+
+- read a key file whose line breaks were lost in a password manager (ticket 022) ([c1a7b76](https://github.com/oberiworks-open/KeepSecretsSafe/commit/c1a7b76))
+
+### Other Changes
+
+- say --git is a local repository only, and how to add a private remote (ticket 021) ([07c4f82](https://github.com/oberiworks-open/KeepSecretsSafe/commit/07c4f82))
+
+## v0.5.0, 2026-12-01 ([710427b](https://github.com/oberiworks-open/KeepSecretsSafe/commit/710427b))
+
+### Features
+
+- kss store and kss secret commands (ticket 020) ([cc40ccf](https://github.com/oberiworks-open/KeepSecretsSafe/commit/cc40ccf))
+
+## v0.4.1, 2026-11-30 ([d81d3f5](https://github.com/oberiworks-open/KeepSecretsSafe/commit/d81d3f5))
+
+### Bug Fixes
+
+- seal the key file at a fixed scrypt cost so kss can always open it (ticket 019) ([9c8173a](https://github.com/oberiworks-open/KeepSecretsSafe/commit/9c8173a))
+
+## v0.4.0, 2026-11-30 ([5c01ccf](https://github.com/oberiworks-open/KeepSecretsSafe/commit/5c01ccf))
+
+### Features
+
+- a second store reuses your key, and stores never land in the current folder (ticket 017) ([848432d](https://github.com/oberiworks-open/KeepSecretsSafe/commit/848432d))
+
+## v0.3.1, 2026-11-30 ([cad667e](https://github.com/oberiworks-open/KeepSecretsSafe/commit/cad667e))
+
+### Bug Fixes
+
+- kss init --git works on an existing store (ticket 016) ([2f8352c](https://github.com/oberiworks-open/KeepSecretsSafe/commit/2f8352c))
+
+## v0.3.0, 2026-11-30 ([7794547](https://github.com/oberiworks-open/KeepSecretsSafe/commit/7794547))
+
+### Features
+
+- kss mv renames or moves a file or folder, never overwriting (ticket 014) ([18db604](https://github.com/oberiworks-open/KeepSecretsSafe/commit/18db604))
+
+## v0.2.0, 2026-11-30 ([0a8facc](https://github.com/oberiworks-open/KeepSecretsSafe/commit/0a8facc))
+
+### Features
+
+- one passphrase-protected store that locks on screen lock and sleep (ticket 013) ([05afa45](https://github.com/oberiworks-open/KeepSecretsSafe/commit/05afa45))
+
+### Other Changes
+
+- README section for using one store on several machines (ticket 013) ([9838d2b](https://github.com/oberiworks-open/KeepSecretsSafe/commit/9838d2b))
+- stop recommending a backup key (ticket 004) ([ad8ad8a](https://github.com/oberiworks-open/KeepSecretsSafe/commit/ad8ad8a))
+- point Cargo.toml repository at oberiworks-open ([5308774](https://github.com/oberiworks-open/KeepSecretsSafe/commit/5308774))
+
+## v0.1.0, 2026-11-30 ([5467ee0](https://github.com/oberiworks-open/KeepSecretsSafe/commit/5467ee0))
+
+### Other Changes
+
+- license holder is OberiWorks and KeepSecretsSafe contributors (ticket 007) ([4fd0407](https://github.com/oberiworks-open/KeepSecretsSafe/commit/4fd0407))
+- cargo fmt store.rs ([889021b](https://github.com/oberiworks-open/KeepSecretsSafe/commit/889021b))
+- CI and release workflows for Linux amd64 and arm64 ([0989a66](https://github.com/oberiworks-open/KeepSecretsSafe/commit/0989a66))
+- cargo fmt ([81640f8](https://github.com/oberiworks-open/KeepSecretsSafe/commit/81640f8))
+- Initial implementation ([73bb788](https://github.com/oberiworks-open/KeepSecretsSafe/commit/73bb788))
+- Initial commit ([f26ee8a](https://github.com/oberiworks-open/KeepSecretsSafe/commit/f26ee8a))
