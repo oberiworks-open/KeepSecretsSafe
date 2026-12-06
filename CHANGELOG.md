@@ -12,6 +12,7 @@ grouped by release and referenced by short commit SHA.
 
 ### Other Changes
 
+- release notes for 0.14.0 ([eab4af9](https://github.com/oberiworks-open/KeepSecretsSafe/commit/eab4af9))
 - add the release notes reorder to the changelog ([d1fb6b2](https://github.com/oberiworks-open/KeepSecretsSafe/commit/d1fb6b2))
 - link the commit SHAs in the changelog ([636e4e6](https://github.com/oberiworks-open/KeepSecretsSafe/commit/636e4e6))
 - list every commit in the changelog, with a version on each release ([656bec7](https://github.com/oberiworks-open/KeepSecretsSafe/commit/656bec7))
