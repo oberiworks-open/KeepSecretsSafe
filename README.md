@@ -207,7 +207,9 @@ short forms `kss ls`, `kss show` and `kss edit` mean the same as
   with how many secrets it holds, and whether it is under git.
 - **Deleting a store** only works when it holds no secrets. Delete or move
   them first. It asks you to confirm, since it also removes the store's git
-  history. Pass `--yes` to skip the question in a script.
+  history. Pass `--yes` to skip the question in a script. The store's key
+  file is never deleted: kss says where it is, so you can delete it yourself
+  once no copy of the store is needed.
 - **A store at a full path** (`--store /mnt/usb/secrets`, or `~/secrets`)
   works with every `kss secret` command, but `kss store` doesn't list,
   rename or delete it. A relative path such as `secrets` or `./work` is
