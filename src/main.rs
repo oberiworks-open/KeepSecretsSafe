@@ -187,10 +187,10 @@ fn main() -> ExitCode {
     };
     let result = match cli.command {
         Commands::Init { git } => init(&root, git),
-        Commands::Passwd => passwd(),
-        Commands::Unlock { timeout } => agent::unlock(timeout.as_deref()),
+        Commands::Passwd => passwd(&root),
+        Commands::Unlock { timeout } => agent::unlock(&root, timeout.as_deref()),
         Commands::Lock => agent::lock(),
-        Commands::Status => agent::status(),
+        Commands::Status => status(),
         Commands::Agent { lock_at } => return agent::serve(lock_at),
         Commands::Store { command } => store_cmd(&root, command),
         command => match Store::open(&root) {
@@ -389,26 +389,27 @@ fn init(root: &Path, with_git: bool) -> Done {
         ));
         return put_under_git(&store, lines);
     }
-    // Ask first, so a mistyped passphrase leaves nothing behind. A key you
-    // already have is reused, so every store opens with the same key file and
-    // passphrase (and one `kss unlock` opens them all); only the first store
-    // makes a key.
-    let reused = key_path.exists();
-    let (new_key_file, public) = if reused {
-        eprintln!(
-            "kss: using your existing key {}: type its passphrase (nothing new is made)",
+    // Every new store gets a key of its own, so one leaked key file and
+    // passphrase opens one store, not all. Ask first, so a mistyped
+    // passphrase leaves nothing behind.
+    let pinned = std::env::var_os("KSS_IDENTITY").is_some_and(|p| !p.is_empty());
+    if pinned && key_path.exists() {
+        return Err(format!(
+            "KSS_IDENTITY points at {}, which already exists, and a key file is never \
+             overwritten: unset KSS_IDENTITY so the new store gets its own key",
             key_path.display()
-        );
-        let text = crypto::ask_and_open_key()?;
-        let public = crypto::parse_key(&text)?[0].to_public().to_string();
-        (None, public)
+        ));
+    }
+    eprintln!(
+        "kss: this store gets a key of its own. Choose a passphrase for it: a new one, or one \
+         you already use. You need it, and the key file kss makes, to open the store. There \
+         is no way to recover a forgotten passphrase."
+    );
+    let (key, public) = crypto::new_key(crypto::ask_new_passphrase("Passphrase")?)?;
+    let key_path = if pinned {
+        key_path
     } else {
-        eprintln!(
-            "kss: choose a passphrase. You need it, and the key file kss makes, to open the \
-             store. There is no way to recover a forgotten passphrase."
-        );
-        let (key, public) = crypto::new_key(crypto::ask_new_passphrase("Passphrase")?)?;
-        (Some(key), public)
+        crypto::keys_dir()?.join(&public)
     };
     std::fs::DirBuilder::new()
         .recursive(true)
@@ -416,16 +417,14 @@ fn init(root: &Path, with_git: bool) -> Done {
         .create(root.join(crypto::META_DIR))
         .map_err(|e| format!("{}: {e}", root.display()))?;
     let store = Store::open(root)?;
-    if let Some(key) = &new_key_file {
-        if let Some(dir) = key_path.parent().filter(|d| !d.as_os_str().is_empty()) {
-            std::fs::DirBuilder::new()
-                .recursive(true)
-                .mode(0o700)
-                .create(dir)
-                .map_err(|e| format!("{}: {e}", dir.display()))?;
-        }
-        write_atomic(&key_path, key, 0o600)?;
+    if let Some(dir) = key_path.parent().filter(|d| !d.as_os_str().is_empty()) {
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(dir)
+            .map_err(|e| format!("{}: {e}", dir.display()))?;
     }
+    write_new(&key_path, &key)?;
     write_atomic(
         &store.root.join(RECIPIENT_FILE),
         format!("{public}\n").as_bytes(),
@@ -433,22 +432,52 @@ fn init(root: &Path, with_git: bool) -> Done {
     )?;
     lines.push(format!("store ready at {}", store.root.display()));
     lines.push(format!("key file: {}", key_path.display()));
-    if reused {
-        lines.push(
-            "this store opens with the same key file and passphrase as your others".to_string(),
-        );
-    } else {
-        lines.push(
-            "back up the key file now (a password manager is a good place): without it the \
-             store cannot be opened, even with the passphrase. A copy of the key file is safe \
-             to keep: it is locked with your passphrase"
-                .to_string(),
-        );
-    }
+    // Printed as it is, with nothing in front of it, so it can be copied whole.
+    eprintln!(
+        "kss: BACK UP THE KEY FILE NOW, somewhere safe (a password manager is a good place): \
+         without it the store cannot be opened, even with the passphrase. A copy is safe to \
+         keep: it is locked with your passphrase. Here it is:\n\n{}",
+        String::from_utf8_lossy(&key)
+    );
     if with_git && !git::is_repo(&store.root) {
         return put_under_git(&store, lines);
     }
     lines.push("next: `kss unlock`, then `kss add`, `kss edit` or `kss import`".to_string());
+    Ok(lines)
+}
+
+/// Writes a file that must not exist yet, readable by its owner only.
+fn write_new(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)
+        .map_err(|e| format!("{}: {e} (a key file is never overwritten)", path.display()))?;
+    file.write_all(bytes)
+        .map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// `kss status`: whether the agent is unlocked and which store's key it holds.
+fn status() -> Done {
+    let mut lines = agent::status()?;
+    let open = agent::public_keys();
+    if !open.is_empty() {
+        let dir = stores::stores_dir()?;
+        let default = default_root(None)?;
+        let names: Vec<String> = stores::list(&default, &dir)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|s| crypto::recipient(&s.path).is_ok_and(|r| open.contains(&r.to_string())))
+            .map(|s| s.name)
+            .collect();
+        if names.is_empty() {
+            lines.push("open: a store that kss does not list".to_string());
+        } else {
+            lines.push(format!("open: {}", names.join(", ")));
+        }
+    }
     Ok(lines)
 }
 
@@ -487,7 +516,7 @@ fn ls(store: &Store) -> Done {
 }
 
 fn show(store: &Store, name: &Path) -> Done {
-    let plain = ops::show(store, name, &Opener::load()?)?;
+    let plain = ops::show(store, name, &Opener::load(&store.root)?)?;
     let mut out = std::io::stdout().lock();
     out.write_all(&plain)
         .and_then(|_| out.flush())
@@ -686,8 +715,8 @@ fn check(store: &Store) -> Done {
     }
 }
 
-fn passwd() -> Done {
-    let file = crypto::identity_path()?;
+fn passwd(root: &Path) -> Done {
+    let file = crypto::store_key_path(root)?;
     let bytes = Zeroizing::new(read(&file)?);
     let text = crypto::open_key(&bytes, crypto::ask_passphrase("Current passphrase")?)?;
     let new = crypto::ask_new_passphrase("New passphrase")?;
@@ -729,6 +758,16 @@ mod tests {
         )
         .unwrap();
         dir
+    }
+
+    #[test]
+    fn a_key_file_is_never_overwritten() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("key");
+        write_new(&file, b"first").unwrap();
+        let err = write_new(&file, b"second").unwrap_err();
+        assert!(err.contains("never overwritten"), "{err}");
+        assert_eq!(std::fs::read(&file).unwrap(), b"first");
     }
 
     #[test]

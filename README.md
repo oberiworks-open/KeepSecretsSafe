@@ -108,12 +108,15 @@ kss show notes/servers
 - **The passphrase.** There is no way to recover a forgotten one. Keep it in
   your password manager or write it down somewhere safe. It must be at least
   8 characters, because it protects the key file.
-- **The key file**, `~/.config/keepsecretssafe/identity` (or wherever
-  `KSS_IDENTITY` points). **Back it up as soon as you have run `kss init`**,
-  for example in a password manager, and [check the copy
-  restores](#test-your-backup). Without it the store cannot be opened, even
-  with the right passphrase. A copy is safe to keep because it is locked with
-  your passphrase.
+- **The key file**, which every store has of its own, in
+  `~/.config/keepsecretssafe/keys/` (named for the store's public key). `kss
+  init` and `kss store add` print it, and where it is, when they make it.
+  **Back it up as soon as you have made a store**, for example in a password
+  manager, and [check the copy restores](#test-your-backup). Without it the
+  store cannot be opened, even with the right passphrase. A copy is safe to
+  keep because it is locked with your passphrase. Stores made before version
+  0.14 share one key file, `~/.config/keepsecretssafe/identity`; it keeps
+  working, and it is the one to back up for those.
 
 The store is the directory `~/.local/share/keepsecretssafe/` (mode 0700).
 To use it on another machine, copy the store directory and the key file, then
@@ -155,19 +158,21 @@ a file attachment, or a note field that keeps line breaks. To keep it in a
 one-line field, turn it into one line first and turn it back to restore:
 
 ```bash
-base64 -w0 ~/.config/keepsecretssafe/identity          # keep this text
-printf '%s' 'THE TEXT' | base64 -d > ~/.config/keepsecretssafe/identity
-chmod 600 ~/.config/keepsecretssafe/identity
+KEY=~/.config/keepsecretssafe/keys/age1...             # the store's key file
+base64 -w0 "$KEY"                                      # keep this text
+printf '%s' 'THE TEXT' | base64 -d > "$KEY"
+chmod 600 "$KEY"
 ```
 
 ## How it works
 
-`kss init` makes a random key for the store and writes it to the key file,
-locked with your passphrase (age's scrypt, the same as `age -p`). The store
-keeps only the key's public half, in `.kss/recipient`, and each file you add
-is encrypted to it. So adding a file never asks for the passphrase, and
-opening one needs both the key file and the passphrase. `kss init` never
-overwrites a key file: if you already have one, a new store reuses it.
+`kss init` and `kss store add` make a random key for the new store and write
+it to a key file of its own, locked with your passphrase (age's scrypt, the
+same as `age -p`). The store keeps only the key's public half, in
+`.kss/recipient`, and each file you add is encrypted to it. So adding a file
+never asks for the passphrase, and opening one needs both the key file and the
+passphrase. kss finds a store's key file from that public half, so renaming a
+store loses nothing. A key file is never overwritten.
 
 `kss passwd` changes the key file's passphrase. It does not re-encrypt your
 files, so if you change it because the old one leaked, anyone holding an old
@@ -210,11 +215,18 @@ short forms `kss ls`, `kss show` and `kss edit` mean the same as
   up scattered around your disk. `kss init` and `kss store add` also refuse a
   folder that already has other things in it.
 
-A new store reuses the key you already have: `kss store add` asks for your
-existing passphrase once, takes the public key from your key file, and makes
-nothing new. So there is one key file to back up, one passphrase, and one
-`kss unlock` opens every store. The cost is that a leaked key file and
-passphrase would open all of them.
+Every new store gets a key of its own, so a leaked key file and passphrase
+opens one store and not the others. `kss store add` asks for a passphrase for
+it: type a new one, or one you already use (then one passphrase opens several
+stores, but each still needs its own key file). It prints the key file and where
+it is, and you back that up. Each store you make adds a key file to back up.
+
+`kss unlock` opens one store, the one `--store` or `KSS_STORE` chooses, and
+`kss status` says which. The agent holds one key at a time: to open a store
+with a different key, `kss lock` first (`kssui` swaps keys when you unlock
+another store in its window). Stores made before 0.14 still share the old key
+file, so unlocking one of them opens the others that share it. Nothing needs
+migrating.
 
 Set `KSS_STORE=OberiWorks` to make another store the default for a shell.
 `kss store` ignores it, since it works on names.
@@ -388,8 +400,8 @@ stray plaintext. `kss init --git` installs it as the store's pre-commit hook.
 ## Use on more than one machine
 
 Use one store and one key on every machine. All of them hold a copy of the
-same key file, so this is still a single key: there are no extra recipients to
-manage.
+store's key file, so this is still a single key: there are no extra recipients
+to manage.
 
 **On the first machine**, create the store with git and push it to a private
 remote:
@@ -400,17 +412,17 @@ kss git remote add origin git@github.com:<you>/<private-store-repo>.git
 kss git push -u origin HEAD
 ```
 
-Then back up the key file (`~/.config/keepsecretssafe/identity`) in your
-password manager, as `kss init` told you to.
+Then back up the key file (the one `kss init` printed, in
+`~/.config/keepsecretssafe/keys/`) in your password manager, as it told you to.
 
 **On each other machine:**
 
 ```bash
 cargo install --path .                    # or download a release binary
 git clone git@github.com:<you>/<private-store-repo>.git ~/.local/share/keepsecretssafe
-mkdir -p ~/.config/keepsecretssafe
+mkdir -p ~/.config/keepsecretssafe/keys
 # put the key file from your password manager at:
-#   ~/.config/keepsecretssafe/identity    (mode 0600)
+#   ~/.config/keepsecretssafe/keys/<the name it had>    (mode 0600)
 kss unlock                                # asks for the passphrase
 kss ls
 ```
