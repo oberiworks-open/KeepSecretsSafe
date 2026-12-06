@@ -71,6 +71,33 @@ pub fn store_key_path(root: &Path) -> Result<PathBuf, String> {
     ))
 }
 
+/// What to tell the user about the key file of a store that is going away:
+/// kss never deletes it. `None` when there is no key file to speak of.
+pub fn key_file_note(root: &Path) -> Option<String> {
+    let public = recipient(root).ok()?.to_string();
+    let shared = config_dir()?.join("keepsecretssafe").join("identity");
+    key_note(&keys_dir().ok()?, &public, &shared)
+}
+
+fn key_note(keys: &Path, public: &str, shared: &Path) -> Option<String> {
+    let own = keys.join(public);
+    if own.exists() {
+        Some(format!(
+            "its key file was left in place: {}. Delete it yourself once no copy of the store \
+             is needed; kss never deletes a key file",
+            own.display()
+        ))
+    } else if shared.exists() {
+        Some(format!(
+            "it used the shared key file {}, which was left in place: your other stores made \
+             before each had its own key still use it",
+            shared.display()
+        ))
+    } else {
+        None
+    }
+}
+
 /// The store's own key file in `keys` if it has one, else `shared`.
 fn pick_key_path(keys: &Path, public: &str, shared: PathBuf) -> PathBuf {
     let own = keys.join(public);
@@ -471,6 +498,28 @@ mod tests {
         );
         // Another store's key does not stand in for this one's.
         assert_eq!(pick_key_path(dir.path(), "age1xyz", shared.clone()), shared);
+    }
+
+    #[test]
+    fn a_deleted_stores_key_file_is_named_and_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let shared = dir.path().join("identity");
+        assert_eq!(key_note(dir.path(), "age1abc", &shared), None);
+        std::fs::write(dir.path().join("age1abc"), b"x").unwrap();
+        let own = key_note(dir.path(), "age1abc", &shared).unwrap();
+        assert!(
+            own.contains("age1abc") && own.contains("left in place"),
+            "{own}"
+        );
+        assert!(own.contains("never deletes"), "{own}");
+        assert!(dir.path().join("age1abc").exists());
+        // A store on the old shared key says other stores may still use it.
+        std::fs::write(&shared, b"x").unwrap();
+        let old = key_note(dir.path(), "age1xyz", &shared).unwrap();
+        assert!(
+            old.contains("shared key file") && old.contains("other stores"),
+            "{old}"
+        );
     }
 
     #[test]

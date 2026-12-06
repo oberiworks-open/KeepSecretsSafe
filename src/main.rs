@@ -315,8 +315,12 @@ fn store_cmd(default_root: &Path, command: StoreCmd) -> Done {
                 yes,
                 "nothing was deleted",
             )?;
+            // Asked before the store goes: its key file is found from it.
+            let key_note = crypto::key_file_note(&path);
             stores::delete(&path)?;
-            Ok(vec![format!("deleted store '{name}'")])
+            let mut lines = vec![format!("deleted store '{name}'")];
+            lines.extend(key_note);
+            Ok(lines)
         }
     }
 }
