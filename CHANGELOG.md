@@ -3,9 +3,22 @@
 All notable changes to this project are documented in this file,
 grouped by release and referenced by short commit SHA.
 
+## v0.14.0, 2026-12-06 ([3652199](https://github.com/oberiworks-open/KeepSecretsSafe/commit/3652199))
+
+### Features
+
+- each new store gets a key and passphrase of its own; `kss init` and `kss store add` print the locked key file with a backup reminder; `kss unlock` opens the chosen store, `kss status` says which is open, and `kssui` unlocks the store picked on its locked screen. Stores made before keep the shared key ([3b7351b](https://github.com/oberiworks-open/KeepSecretsSafe/commit/3b7351b))
+- a key file is never overwritten, so `kss init` stops when `KSS_IDENTITY` points at one that exists ([3b7351b](https://github.com/oberiworks-open/KeepSecretsSafe/commit/3b7351b))
+
+### Other Changes
+
+- add the release notes reorder to the changelog ([d1fb6b2](https://github.com/oberiworks-open/KeepSecretsSafe/commit/d1fb6b2))
+- link the commit SHAs in the changelog ([636e4e6](https://github.com/oberiworks-open/KeepSecretsSafe/commit/636e4e6))
+- list every commit in the changelog, with a version on each release ([656bec7](https://github.com/oberiworks-open/KeepSecretsSafe/commit/656bec7))
+
 ## v0.13.0, 2026-12-05 ([e8f72a1](https://github.com/oberiworks-open/KeepSecretsSafe/commit/e8f72a1))
 
-### Breaking Changes
+### BREAKING CHANGES
 
 - `kss edit` asks before replacing a secret you changed, so a script with no terminal that changes one now needs `--yes` or `-y` ([a9dd1ec](https://github.com/oberiworks-open/KeepSecretsSafe/commit/a9dd1ec))
 
